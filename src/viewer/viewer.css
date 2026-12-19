@@ -1,0 +1,292 @@
+/*
+ * Written by `induction export --viewer`. This file is part of a viewer for
+ * an induction heatmap. Induction is free software under the
+ * GNU General Public License, version 3 or later.
+ * Source: https://github.com/c0nsumer/induction
+ */
+
+:root {
+    color-scheme: light;
+
+    --panel-bg: #fafafc;
+    --input-bg: #fff;
+    --border: #d4d4d8;
+    --text-primary: #272727;
+    --text-muted: #464647;
+    --accent: #52525b;
+    --accent-tint: color-mix(in srgb, var(--accent) 15%, transparent);
+    --error: #c0392b;
+    --error-text: color-mix(in srgb, var(--error), black 20%);
+    --panel-ring: rgb(0 0 0 / 0.06);
+    --control-bg: #fff;
+    --control-ring: rgb(0 0 0 / 0.1);
+    --control-icon: #333;
+    --font-ui: "Noto Sans Variable", system-ui, sans-serif;
+
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --radius-sm: 0.3rem;
+    --radius: 0.5rem;
+
+    --transition: 180ms;
+
+    /* Height of mobile browser chrome overlapping the full-bleed map */
+    --toolbar-inset: 0px;
+}
+
+/* The theme is set from script, to match the basemap. The media query covers
+   the page before the script has run. */
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+        color-scheme: dark;
+        --panel-bg: #18181b;
+        --input-bg: #27272a;
+        --border: #3f3f46;
+        --text-primary: #e4e4e7;
+        --text-muted: #b4b4bb;
+        --accent: #a1a1aa;
+        --error: #e5675a;
+        --error-text: color-mix(in srgb, var(--error), white 30%);
+        --panel-ring: var(--border);
+        --control-bg: var(--panel-bg);
+        --control-ring: rgb(255 255 255 / 0.15);
+        --control-icon: #e4e4e7;
+    }
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --panel-bg: #18181b;
+    --input-bg: #27272a;
+    --border: #3f3f46;
+    --text-primary: #e4e4e7;
+    --text-muted: #b4b4bb;
+    --accent: #a1a1aa;
+    --error: #e5675a;
+    --error-text: color-mix(in srgb, var(--error), white 30%);
+    --panel-ring: var(--border);
+    --control-bg: var(--panel-bg);
+    --control-ring: rgb(255 255 255 / 0.15);
+    --control-icon: #e4e4e7;
+}
+
+@supports (height: 100dvh) {
+    :root {
+        --toolbar-inset: calc(100vh - 100dvh);
+    }
+}
+
+*,
+*:before,
+*:after {
+    box-sizing: border-box;
+    font-size: 1em;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-ui);
+    background-color: var(--panel-bg);
+    color: var(--text-primary);
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+}
+
+/* MapLibre sets its own font on the map container */
+.maplibregl-map {
+    font-family: var(--font-ui);
+}
+
+#map {
+    width: 100vw;
+    height: 100vh;
+}
+
+/* MapLibre overrides */
+
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+    bottom: var(--toolbar-inset);
+}
+
+.maplibregl-ctrl-group {
+    background: var(--control-bg);
+
+    &:not(:empty) {
+        box-shadow: 0 0 0 2px var(--control-ring);
+    }
+
+    button {
+        color: var(--control-icon);
+
+        + button {
+            border-top-color: var(--border);
+        }
+
+        > svg {
+            display: block;
+            margin: auto;
+        }
+    }
+}
+
+.maplibregl-ctrl-attrib.maplibregl-compact {
+    background-color: var(--control-bg);
+    color: var(--text-muted);
+
+    a {
+        color: inherit;
+    }
+}
+
+/* MapLibre's own icons are dark SVG background images */
+:root[data-theme="dark"] :is(.maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button) {
+    filter: invert(1);
+}
+
+/* The list of basemaps, which opens beside its button. The heatmap's name
+   and description are at its top. */
+
+.basemap-control {
+    position: relative;
+}
+
+#basemap-menu {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 10px);
+    display: grid;
+    gap: 0.5rem;
+    width: max-content;
+    min-width: 11rem;
+    max-width: min(18rem, calc(100vw - 69px));
+    max-height: calc(100vh - 20px - var(--toolbar-inset));
+    padding: 0.75rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius);
+    background-color: var(--panel-bg);
+    box-shadow:
+        0 0 0 1px var(--panel-ring),
+        0 1px 3px rgb(0 0 0 / 0.08),
+        0 6px 20px rgb(0 0 0 / 0.12);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+
+    :root[data-theme="dark"] & {
+        box-shadow:
+            0 0 0 1px var(--border),
+            0 6px 20px rgb(0 0 0 / 0.5);
+    }
+
+    &[hidden] {
+        display: none;
+    }
+
+    p {
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .__name {
+        font-weight: 600;
+    }
+
+    .__description {
+        color: var(--text-muted);
+        white-space: pre-line;
+    }
+
+    fieldset {
+        display: grid;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: none;
+    }
+
+    legend {
+        padding: 0;
+        color: var(--text-muted);
+        font-size: var(--text-xs);
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    label {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.25rem;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+
+        &:hover,
+        &:has(:focus-visible) {
+            background-color: var(--accent-tint);
+        }
+    }
+
+    input {
+        flex: none;
+        margin: 0;
+        accent-color: var(--accent);
+    }
+}
+
+/* Why there is no heatmap on the map */
+
+#problem,
+#no-script {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    width: max-content;
+    max-width: min(30rem, calc(100vw - 2rem));
+    padding: 0.75rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--error) 50%, var(--panel-bg));
+    border-radius: var(--radius);
+    background-color: color-mix(in srgb, var(--error) 15%, var(--panel-bg));
+    color: var(--error-text);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+/* Says that the basemap is missing. Clear of the attribution. */
+#status {
+    position: absolute;
+    bottom: 2.25rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1;
+    width: max-content;
+    max-width: calc(100vw - 1.5rem);
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background-color: var(--panel-bg);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+
+    &[hidden] {
+        display: none;
+    }
+
+    /* The attribution takes two lines here */
+    @media (max-width: 640px) {
+        bottom: 4rem;
+    }
+}

@@ -1,0 +1,170 @@
+name: Build release binaries
+
+# Manual only. Nothing here runs on a push or on a tag: a release is made
+# when someone starts this by hand, and at no other time.
+#
+# With "publish" off (the default) this builds every target and keeps the
+# archives as workflow artifacts. With it on, it also makes a draft GitHub
+# Release holding them, which still has to be published by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, eg: v1.0.0 (or a candidate, eg: v1.0.0-rc.1)"
+        required: true
+        type: string
+      publish:
+        description: "Make a draft GitHub Release with the binaries (off: build only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 for its older glibc (2.35), so the binary runs on more
+          # distributions than one built on the newest runner.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          # Cross-compiled on the ARM runner.
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag }}
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          # A release candidate (eg: v1.0.0-rc.1) is the version it's a
+          # candidate for
+          if [ "v$version" != "${TAG%%-*}" ]; then
+            echo "::error::Tag $TAG doesn't match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+
+      # SQLite is compiled in, as induction needs 3.45.0 or newer and a
+      # user's system library may be older (or, on Windows, not there).
+      # build.rs takes the commit hash for --version from the checkout.
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET" --features bundled-sqlite
+
+      - name: Run the binary
+        # The Intel macOS binary can't be counted on to run on the ARM runner.
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          "target/$TARGET/release/induction" --version
+          "target/$TARGET/release/induction" --in-memory import tests/fixtures/activities/
+
+      - name: Package
+        run: |
+          name="induction-$TAG-$TARGET"
+          mkdir "$name"
+          cp README.md COPYING "$name/"
+          cp -r docs "$name/"
+          # The licenses of the libraries and fonts which are in the binary
+          for license in src/vendor/*/LICENSE*; do
+            mkdir -p "$name/licenses"
+            cp "$license" "$name/licenses/$(basename "$(dirname "$license")").txt"
+          done
+          cp licenses/rust-libraries.txt "$name/licenses/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/$TARGET/release/induction.exe" "$name/"
+            7z a "$name.zip" "$name"
+          else
+            cp "target/$TARGET/release/induction" "$name/"
+            # The man pages, written by the program itself. They're the same
+            # for every target, so where the binary can't be counted on to run
+            # (see above), one built for the runner writes them.
+            if [ "$TARGET" = "x86_64-apple-darwin" ]; then
+              cargo run --locked --features bundled-sqlite -- man "$name/man"
+            else
+              "target/$TARGET/release/induction" man "$name/man"
+            fi
+            tar -czf "$name.tar.gz" "$name"
+          fi
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: induction-${{ matrix.target }}
+          path: |
+            induction-*.tar.gz
+            induction-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # For the attestation below
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
+        run: cd dist && sha256sum induction-* > SHA256SUMS
+
+      # A signed record that this workflow built these archives from this
+      # repository at this commit. Check a download with:
+      #   gh attestation verify induction-<...>.tar.gz --owner <owner>
+      # GitHub only offers attestations to public repositories (and to
+      # paid organizations), so a private one skips the step.
+      - name: Attest where the archives were built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/induction-*
+
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --draft \
+            $(case "$TAG" in *-*) echo --prerelease ;; esac) \
+            --title "induction $TAG" \
+            --generate-notes

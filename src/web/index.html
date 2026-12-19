@@ -5,115 +5,134 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <title>Heatmap Viewer</title>
+    <title>Induction</title>
+    <!-- Inline, so the browser doesn't ask the server for /favicon.ico -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2318181b'/%3E%3Cpath d='M2 12h1c3.5 0 1.5-8 5-8s1.5 8 5 8h1' fill='none' stroke='%23fc4a1a' stroke-width='2'/%3E%3C/svg%3E" />
 
-    <script src="https://unpkg.com/maplibre-gl@4.3.2/dist/maplibre-gl.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.3.2/dist/maplibre-gl.css" />
+    <!-- Libraries and fonts, from src/vendor/ (see scripts/vendor.py) -->
+    <script src="/static/vendor/maplibre-gl-4.3.2/maplibre-gl.js"></script>
+    <link rel="stylesheet" href="/static/vendor/maplibre-gl-4.3.2/maplibre-gl.css" />
+    <link rel="stylesheet" href="/static/vendor/noto-sans-5.3.1/wght.css" />
+    <link rel="stylesheet" href="/static/vendor/noto-sans-mono-5.3.1/400.css" />
     <link rel="stylesheet" href="/static/style.css" />
 
     <script src="/static/main.js"></script>
+    <script src="/static/gpx-overlay.js"></script>
+    <script src="/static/basemap.js"></script>
 
     <script>
       // globalThis.UPLOADS_ENABLED = {};
       // globalThis.RENDER_ENABLED = {};
       // globalThis.INSPECT_ENABLED = {};
       // globalThis.ACTIVITY_PROPERTIES = {};
+      // globalThis.ACTIVITY_DATES = { first: "2019-04-01", last: "2024-11-25" };
       // globalThis.GRADIENT_PRESETS = [];
+      // globalThis.MAX_ZOOM = 16;
       // $INJECT$
     </script>
 </head>
 
 <body>
     <div id="map"></div>
+    <div id="server-status" role="status" hidden>
+        <span class="__text"></span>
+        <button type="button" class="__reload" hidden>Reload</button>
+    </div>
     <div id="map-overlay">
         <div class="panel">
             <div class="panel-header">
-                <button type="button" class="panel-toggle" id="settings-toggle"
-                    aria-expanded="false" aria-controls="settings-body">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
-                    <span class="panel-title">Settings</span>
+                <button type="button" class="panel-toggle" id="panel-toggle"
+                    aria-label="Map" title="Layers, dates, and basemap"
+                    aria-expanded="false" aria-controls="panel-body">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L2.5 8 12 13l9.5-5z" /><path d="M2.5 12.5L12 17.5l9.5-5" /><path d="M2.5 17L12 22l9.5-5" /></svg>
+                    <span class="panel-title">Map</span>
                 </button>
-                <span id="help-modal-link" class="modal-link">Help</span>
+                <span class="panel-links">
+                    <button type="button" class="icon-button" id="unlock-button" hidden></button>
+                    <button type="button" class="icon-button" id="settings-button" title="Settings" aria-label="Settings">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
+                    </button>
+                    <span id="help-modal-link" class="modal-link" role="button" tabindex="0">Help</span>
+                </span>
             </div>
 
-            <div class="panel-body" id="settings-body" inert>
+            <div class="panel-body" id="panel-body" inert>
                 <div class="panel-body-inner">
                     <form class="settings" autocomplete="off">
                         <fieldset>
-
-                            <div class="form-row">
-                                <label for="after">Start Date</label>
-                                <input key="after" type="date" name="after" id="after" />
-                            </div>
-
-                            <div class="form-row">
-                                <label for="before">End Date</label>
-                                <input key="before" type="date" name="before" id="before" />
-                            </div>
-
-                            <div class="form-row --top">
-                                <label for="filter">Filter</label>
-                                <textarea x-debounce key="filter" name="filter" id="filter"
-                                    placeholder='e.g. elevation_gain > 1000'></textarea>
-                                <div class="activity-count-row">
-                                    <span><span id="activity-count">• • •</span> activities</span>
-                                    <span class="modal-link" id="property-modal-link">Properties</span>
+                            <div class="form-row" id="layers-row">
+                                <label id="layers-label">Layers</label>
+                                <div class="layer-list" id="layer-list" role="group" aria-labelledby="layers-label"></div>
+                                <div class="layer-links">
+                                    <span class="modal-link" id="add-layer" role="button" tabindex="0">Add layer</span>
+                                    <span class="modal-link" id="zoom-extents" role="button" tabindex="0"
+                                        title="Move the map to show everything in the layers that are not hidden">Zoom to visible layers</span>
                                 </div>
+                                <div class="layer-message" id="layer-message" role="status"></div>
+                                <div class="visually-hidden" id="layer-status" role="status"></div>
                             </div>
                         </fieldset>
 
                         <fieldset>
                             <div class="form-row">
-                                <div class="field-label">
-                                    <label for="preset-select">Gradient</label>
-                                    <button type="button" class="icon-button" id="copy-gradient"
-                                        title="Copy gradient" aria-label="Copy gradient">
-                                        <svg class="__copy" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" /></svg>
-                                        <svg class="__check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7" /></svg>
-                                    </button>
-                                </div>
-                                <select id="preset-select">
-                                    <option value="custom" disabled hidden>Custom</option>
+                                <label for="dates-select">Dates</label>
+                                <select id="dates-select"
+                                    title="Show activities from these days, in every layer. Days are in UTC">
+                                    <option value="all">All dates</option>
+                                    <option value="7-days">Last 7 days</option>
+                                    <option value="30-days">Last 30 days</option>
+                                    <option value="90-days">Last 90 days</option>
+                                    <option value="12-months">Last 12 months</option>
+                                    <option value="this-year">This year</option>
+                                    <option value="last-year">Last year</option>
+                                    <option value="custom">Custom range...</option>
                                 </select>
-                                <div id="gradient-editor"></div>
                             </div>
 
+                            <div class="custom-dates" id="custom-dates" hidden>
+                                <div class="form-row">
+                                    <label for="after">Start Date</label>
+                                    <input type="date" name="after" id="after" max="9999-12-31"
+                                        title="Show activities from this day on, in every layer" />
+                                </div>
+
+                                <div class="form-row">
+                                    <label for="before">End Date</label>
+                                    <input type="date" name="before" id="before" max="9999-12-31"
+                                        title="Show activities from before this day, in every layer" />
+                                </div>
+                            </div>
+
+                            <div class="activity-count-row">
+                                <span class="activity-count" id="activity-count">• • • activities</span>
+                            </div>
+                        </fieldset>
+
+                        <fieldset>
                             <div class="form-row">
-                                <label for="basemap">Base Map</label>
-                                <select key="basemap" name="basemap" id="basemap-select">
+                                <label for="basemap-select">Basemap</label>
+                                <div class="basemap-row">
+                                <select name="basemap" id="basemap-select">
                                     <optgroup label="Dark" data-theme="dark">
                                         <option value="dark" selected>Dark</option>
-                                        <option value="dark-matter-nolabels">Dark (no labels)</option>
+                                        <option value="dark-matter-nolabels">Dark (No Labels)</option>
+                                        <option value="none-black">Dark (Blank)</option>
                                         <option value="fiord">Fiord</option>
-                                        <option value="none-black">Solid Black</option>
                                     </optgroup>
                                     <optgroup label="Light" data-theme="light">
                                         <option value="positron">Light</option>
-                                        <option value="positron-nolabels">Light (no labels)</option>
+                                        <option value="positron-nolabels">Light (No Labels)</option>
+                                        <option value="none-white">Light (Blank)</option>
                                         <option value="bright">Bright</option>
-                                        <option value="none-white">Solid White</option>
                                     </optgroup>
-                                    <option value="raster">Custom Raster</option>
+                                    <optgroup label="Your own" id="basemap-own">
+                                        <option value="raster">Add a raster basemap...</option>
+                                    </optgroup>
                                 </select>
+                                <button type="button" class="icon-button" id="edit-basemap" hidden></button>
+                                </div>
                             </div>
 
-                            <div class="form-row" id="raster-url-input" style="display: none">
-                                <label for="rasterUrl">Raster URL</label>
-                                <input key="rasterUrl" name="rasterUrl" x-debounce
-                                    placeholder="https://tile.example.com/{z}/{x}/{y}.png" />
-                            </div>
-
-                            <div class="form-row">
-                                <label for="size">Tile Size</label>
-                                <select key="size" name="size">
-                                    <option value="256">256px</option>
-                                    <option value="512" selected>512px</option>
-                                </select>
-                            </div>
-                            <div class="form-row">
-                                <label>Tile URL</label>
-                                <div id="tile-url" title="Click to copy">• • •</div>
-                            </div>
                         </fieldset>
                     </form>
 
@@ -121,6 +140,59 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- What the Settings window shows. It's here while the window is closed. -->
+    <div id="settings-holder" hidden>
+        <form class="options" id="settings-form" autocomplete="off">
+            <div class="option" role="radiogroup" aria-labelledby="theme-label">
+                <span id="theme-label">Theme</span>
+                <span class="pill">
+                    <label><input type="radio" name="theme" value="auto"><span>Auto</span></label>
+                    <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+                    <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+                </span>
+            </div>
+            <label class="option"
+                title="The + and - buttons on the map. The mouse wheel, a pinch, and the keyboard zoom without them">
+                <span>Zoom Buttons</span>
+                <span class="pill">
+                    <input type="checkbox" role="switch" name="zoom">
+                    <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>
+                </span>
+            </label>
+            <label class="option">
+                <span>Tilt and Rotate</span>
+                <span class="pill">
+                    <input type="checkbox" role="switch" name="rotate">
+                    <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>
+                </span>
+            </label>
+            <div class="option" role="radiogroup" aria-labelledby="start-label"
+                title="Where the map is when this page is opened">
+                <span id="start-label">Starting View</span>
+                <span class="pill">
+                    <label><input type="radio" name="start" value="last"><span>Last view</span></label>
+                    <label><input type="radio" name="start" value="all"><span>All activities</span></label>
+                </span>
+            </div>
+            <div class="option" role="radiogroup" aria-labelledby="units-label"
+                title="For the activities listed when the map is clicked, and to start a filter with">
+                <span id="units-label">Units</span>
+                <span class="pill">
+                    <label><input type="radio" name="units" value="metric"><span>Metric</span></label>
+                    <label><input type="radio" name="units" value="imperial"><span>Imperial</span></label>
+                </span>
+            </div>
+            <label class="option"
+                title="Give each layer a button for adding it to JOSM, opening it in iD, or copying its tile URL">
+                <span>Editor Links</span>
+                <span class="pill">
+                    <input type="checkbox" role="switch" name="editors">
+                    <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>
+                </span>
+            </label>
+        </form>
     </div>
 
     <script>
@@ -148,90 +220,140 @@
             ],
         };
 
-        function getUrlHashParameters() {
-            const parts = window.location.hash.slice(1).split("&");
-            const params = {};
-            for (const part of parts) {
-                const [key, value] = part.split('=');
-                if (key !== "map" && value) {
-                    params[key] = decodeURIComponent(value);
-                }
-            }
-            return params;
-        }
-
-        function setUrlHashParameters(entries) {
-            // Preserve only the Maplibre position
-            const parts = window.location.hash
-                .slice(1)
-                .split("&")
-                .filter(p => p.startsWith("map="));
-
-            parts.push(...entries.map(([k, v]) => `${k}=${encodeURIComponent(v)}`));
-            window.history.replaceState(null, "", "#" + parts.join("&"));
-        }
-
-        const map = new maplibregl.Map({
-            container: "map",
-            style: "https://tiles.openfreemap.org/styles/dark",
-            center: [0, 0],
-            hash: "map",
-        });
+        // Used until a basemap or gradient is picked, so the map follows the theme
+        const themeDefaults = {
+            dark: { basemap: "dark", color: "orange" },
+            light: { basemap: "positron", color: "rust" },
+        };
 
         const nodes = {
-            copyGradient: document.getElementById("copy-gradient"),
-            presetSelect: document.getElementById("preset-select"),
-            rasterUrl: document.getElementById("raster-url-input"),
             basemapSelect: document.getElementById("basemap-select"),
-            properties: document.getElementById("property-modal-link"),
+            settingsButton: document.getElementById("settings-button"),
+            settingsHolder: document.getElementById("settings-holder"),
+            settingsForm: document.getElementById("settings-form"),
+            editBasemap: document.getElementById("edit-basemap"),
+            layerList: document.getElementById("layer-list"),
+            layerStatus: document.getElementById("layer-status"),
+            addLayer: document.getElementById("add-layer"),
+            zoomExtents: document.getElementById("zoom-extents"),
+            unlockButton: document.getElementById("unlock-button"),
+            layerMessage: document.getElementById("layer-message"),
             help: document.getElementById("help-modal-link"),
-            settingsToggle: document.getElementById("settings-toggle"),
-            settingsBody: document.getElementById("settings-body"),
+            panelToggle: document.getElementById("panel-toggle"),
+            panelBody: document.getElementById("panel-body"),
             warnings: document.getElementById("warnings-container"),
             activityCount: document.getElementById("activity-count"),
-            tileUrl: document.getElementById("tile-url"),
+            datesSelect: document.getElementById("dates-select"),
+            customDates: document.getElementById("custom-dates"),
+            after: document.getElementById("after"),
+            before: document.getElementById("before"),
         };
 
         const presetList = globalThis.GRADIENT_PRESETS;
         const presets = Object.fromEntries(presetList.map((p) => [p.name, p.stops]));
-        const themeLabels = { dark: "Dark maps", light: "Light maps" };
-        for (const [theme, label] of Object.entries(themeLabels)) {
-            const group = createElement.optgroup({ label, "data-theme": theme });
-            for (const p of presetList.filter((p) => p.theme === theme)) {
-                const text = p.name.replace(/(^|-)(.)/g, (_, sep, ch) => (sep && "/") + ch.toUpperCase());
-                group.append(createElement.option({ value: p.name }, text));
-            }
-            nodes.presetSelect.append(group);
+
+        const basemapTheme = (basemap) =>
+            [...nodes.basemapSelect.options].find((o) => o.value === basemap)
+                ?.parentElement.dataset.theme;
+
+        // The panel is left as it was the last time. Until it has been opened
+        // or closed here, it's open where there's room for it beside the map.
+        const roomForPanel = window.matchMedia("(min-width: 640px) and (min-height: 480px)");
+        function setPanelOpen(open) {
+            nodes.panelToggle.ariaExpanded = open;
+            nodes.panelBody.inert = !open;
+        }
+        setPanelOpen(
+            preferences.get("panel") === "auto"
+                ? roomForPanel.matches
+                : preferences.get("panel") === "open",
+        );
+
+        // The gradient preset a layer with none of its own is drawn in
+        const themeColor = (basemap) =>
+            themeDefaults[basemapTheme(basemap) ?? "dark"].color;
+
+        // What a layer draws: its record, with the theme's gradient filled
+        // in for a layer that has none of its own, and the view's dates
+        function resolveLayer(layer, { basemap, after, before }) {
+            const { filter, gradient } = layer;
+            const color = layer.color ?? (gradient ? null : themeColor(basemap));
+            const queryString = encodeQueryString({ before, after, filter, color, gradient });
+
+            return {
+                ...layer,
+                stops: gradient ?? presets[color],
+                // Which activities, whatever they are drawn in
+                lookup: encodeQueryString({ before, after, filter }),
+                queryString,
+                tileUrl: "/tile/{z}/{x}/{y}{ratio}?" + queryString,
+            };
         }
 
-        const { color: hashColor, gradient: hashGradient, ...hashParams } = getUrlHashParameters();
-        const hashStops = parseGradient(hashGradient);
+        // The view as it was left in this browser. Every part of it is
+        // checked here, or by `normalizeLayers` for the layers.
+        const stored = loadStoredView();
+        // Changes to saved layers which the server hasn't taken yet (eg:
+        // the passphrase stopped working halfway). They are this
+        // browser's until they're sent.
+        let unsentLayers = stored?.unsent === true;
+        // Tells of a server which is away, restarted, or has new data
+        // (see `watchServer`). Set once the map is there.
+        let server = null;
+        const storedDate = (value) =>
+            typeof value === "string" && isIsoDate(value) ? value : null;
+        const storedText = (value, max) =>
+            typeof value === "string" && value && value.length <= max ? value : null;
+        const builtInBasemaps = [...nodes.basemapSelect.options].map((o) => o.value);
+
+        // Which of the list of date ranges. A named one is stored by its
+        // name, and its dates are worked out again each time.
+        const storedRange = (() => {
+            const ranges = [...nodes.datesSelect.options].map((o) => o.value);
+            if (ranges.includes(stored?.dates)) return stored.dates;
+            return storedDate(stored?.after) || storedDate(stored?.before) ? "custom" : "all";
+        })();
+        const storedDates = datesOfRange(storedRange) ?? {
+            after: storedDate(stored?.after),
+            before: storedDate(stored?.before),
+        };
+
+        // `dates` is the range picked, and `after` and `before` are its dates.
+        // `layers` is the layer records, top first. `$layers` is the same
+        // list with what each one draws worked out.
+        // `saved` is the ids of the layers which are kept in the database,
+        // as far as this browser has heard. The rest are this browser's own.
+        const storedIds = (list) =>
+            Array.isArray(list) ? list.filter((id) => typeof id === "string" && LAYER_ID.test(id)) : [];
 
         const options = livewire({
-            before: null,
-            after: null,
-            size: "512",
-            basemap: "dark",
-            filter: null,
-            rasterUrl: null,
-            ...hashParams,
-            color: hashStops ? null : presets[hashColor] ? hashColor : "orange",
-            gradient: hashStops
-                ? formatGradient(hashStops.toSorted((a, b) => a.value - b.value))
-                : null,
+            layers: normalizeLayers(stored?.layers, presets),
+            saved: storedIds(stored?.saved),
+            dates: storedRange,
+            after: storedDates.after,
+            before: storedDates.before,
+            basemap: builtInBasemaps.includes(stored?.basemap) ? stored.basemap : null,
+            rasterUrl: storedText(stored?.rasterUrl, 2000),
 
-            $rasterUrl: ({ basemap, rasterUrl }) =>
-                basemap === "raster" && rasterUrl
+            $basemap: ({ basemap }) =>
+                basemap ?? themeDefaults[currentTheme()].basemap,
+            $layers: ({ layers, $basemap, after, before }) =>
+                layers.map((layer) => resolveLayer(layer, { basemap: $basemap, after, before })),
+
+            $rasterUrl: ({ $basemap, rasterUrl }) =>
+                $basemap === "raster" && rasterUrl
                     ? rasterUrl.replace("{r}", "@2x").replace("{ext}", "png")
                     : null,
 
-            $styleUrl: ({ basemap, $rasterUrl }) => {
-                switch (basemap) {
+            $styleUrl: ({ $basemap, $rasterUrl }) => {
+                switch ($basemap) {
                     case "none-black":
                         return mapStyleBlack;
                     case "none-white":
                         return mapStyleWhite;
                     case "raster":
+                        // No URL typed in yet
+                        if (!$rasterUrl) return { version: 8, sources: {}, layers: [] };
                         return {
                             version: 8,
                             sources: {
@@ -255,164 +377,1810 @@
                     case "positron":
                     case "fiord":
                     case "bright":
-                        return `https://tiles.openfreemap.org/styles/${basemap}`;
+                        return `https://tiles.openfreemap.org/styles/${$basemap}`;
                     default:
-                        return `https://basemaps.cartocdn.com/gl/${basemap}-gl-style/style.json`;
+                        return `https://basemaps.cartocdn.com/gl/${$basemap}-gl-style/style.json`;
                 }
             },
-            $stops: ({ color, gradient }) => gradient ?? presets[color],
-            $queryString: ({ before, after, filter, color, gradient }) =>
-                encodeQueryString({ before, after, filter, color, gradient }),
-            $tileUrl: ({ $queryString }) =>
-                "/tile/{z}/{x}/{y}{ratio}?" + $queryString,
-        })
-            .watch(["basemap"], ({ basemap }) => {
-                nodes.rasterUrl.style.display =
-                    basemap === "raster" ? "grid" : "none";
+        });
+
+        // A copied link is this page's address with `#map=zoom/lat/lon`.
+        // The place is read from the address, and the address goes back to
+        // the plain one. Anything else after the `#` is dropped.
+        function takeLinkedPosition() {
+            const hash = window.location.hash.slice(1);
+            if (!hash && !window.location.href.endsWith("#")) return null;
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+            const part = hash.split("&").find((part) => part.startsWith("map="));
+            return part ? parseMapPosition(part.slice(4)) : null;
+        }
+        const linkedPosition = takeLinkedPosition();
+
+        // Without the map there is nothing for the panel to control, so say
+        // why in place of it, and stop.
+        function stopWithoutMap(text, error) {
+            const problem = document.createElement("div");
+            problem.id = "problem";
+            problem.setAttribute("role", "alert");
+            problem.textContent = text;
+            document.body.append(problem);
+            document.getElementById("map-overlay").hidden = true;
+            throw error;
+        }
+        if (typeof maplibregl === "undefined") {
+            stopWithoutMap(
+                "The map couldn't be loaded. Check the connection to the server, then reload the page.",
+                new Error("MapLibre GL JS did not load"),
+            );
+        }
+
+        // Where the map starts: at the place a link names, or where it was
+        // left, if that is what the page is set to open with. Without
+        // either, it is moved to hold every activity once the server has
+        // said where they are.
+        const startPosition =
+            linkedPosition ??
+            (preferences.get("start") === "last" ? parseMapPosition(stored?.position) : null);
+
+        let styleFromOptions = false;
+        let map;
+        try {
+            map = new maplibregl.Map({
+                container: "map",
+                style: options.$styleUrl,
+                center: startPosition ? [startPosition.lon, startPosition.lat] : [0, 0],
+                zoom: startPosition?.zoom ?? 1,
+                bearing: startPosition?.bearing ?? 0,
+                pitch: startPosition?.pitch ?? 0,
+                // The server draws tiles up to here, and no further
+                maxZoom: globalThis.MAX_ZOOM,
+                locale: {
+                    "NavigationControl.ResetBearing": "Reset tilt and rotation",
+                },
+            });
+        } catch (error) {
+            stopWithoutMap(
+                /webgl/i.test(error.message)
+                    ? "The map can't be drawn, as WebGL isn't available in this browser. Check that graphics (hardware) acceleration is on in the browser's settings, then reload the page."
+                    : "The map couldn't be started. Reload the page to try again.",
+                error,
+            );
+        }
+
+        // A basemap which can't be loaded (eg: its provider is down, or this
+        // machine is offline) is done without, and the page says so.
+        const basemap = new Basemap(map, {
+            style: options.$styleUrl,
+            plain: () => (currentTheme() === "dark" ? mapStyleBlack : mapStyleWhite),
+            isOurs: (id) => /^(induction-|gpx-overlay-|selection$|bbox$)/.test(id),
+            onProblem: (problem) => server?.setNote(problem ? "The basemap can't be loaded." : ""),
+        });
+
+        options
+            .watch(["$basemap"], ({ $basemap }) => {
+                // A raster basemap may be a saved one, which has its own
+                // option. updateBasemapSelect() handles that case.
+                if ($basemap !== "raster") nodes.basemapSelect.value = $basemap;
             })
-            .watch(["$styleUrl", "$tileUrl", "size"], ({ $styleUrl }) => {
-                map.setStyle($styleUrl);
-                map.once("styledata", () => updateMapTileSource());
+            .watch(["$styleUrl"], ({ $styleUrl }) => {
+                // The map is created with the first style
+                if (styleFromOptions) basemap.show($styleUrl);
+                styleFromOptions = true;
             })
-            .watch(["$queryString"], async ({ $queryString }) => {
-                const { div } = createElement;
-                const { count, warnings } = await fetch(
-                    `/api/activity-count?${$queryString}`,
-                )
-                    .then(async (res) => [res.status, await res.text()])
-                    .catch((err) => [500, err.toString()])
-                    .then(([status, text]) =>
-                        status === 200
-                            ? { count: text, warnings: null }
-                            : { count: null, warnings: text },
+            .watch(["$layers"], () => updateMapLayers())
+            .watch(["after", "before", "layers"], () => updateActivityCount())
+            .watch(["dates", "after", "before"], () => updateDateInputs())
+            .watch(["$layers", "saved"], () => renderLayerList())
+            .watch(["layers"], () => checkLayerFilters());
+
+        // The view is kept as it changes, and once more as the page goes
+        // away. Another tab does the same with its own view: the one which
+        // changed last is the one that is kept.
+        let mapPlaced = startPosition != null;
+        let viewChanged = false;
+        // The map was moved here since the page opened. Until then the
+        // place which is stored stays the stored one (eg: the page was
+        // opened by a link to somewhere else).
+        let mapMoved = false;
+        // The layers as the server's answer last left them, which is not
+        // a change made here
+        let serverKey = null;
+        // Whether they have been changed here since. A change back to how
+        // the answer left them (eg: hide, then show) is still a change.
+        let leftServerKey = false;
+        const layersKey = () => JSON.stringify([options.layers, options.saved]);
+        // Marks changes to saved layers which this tab has still to send
+        const unsentToken = stored?.unsent === true ? (stored.unsentBy ?? null) : newLayerId();
+
+        function currentPosition() {
+            const { lng: lon, lat } = map.getCenter().wrap();
+            return formatMapPosition({
+                zoom: map.getZoom(),
+                lat,
+                lon,
+                bearing: map.getBearing(),
+                pitch: map.getPitch(),
+            });
+        }
+
+        function storeViewNow() {
+            if (!viewChanged) return;
+            viewChanged = false;
+            const { layers, saved, dates, after, before, basemap, rasterUrl } = options;
+            // As it is stored now: another tab may have stored since
+            const kept = loadStoredView()?.position;
+            storeView({
+                position: mapMoved ? currentPosition() : (parseMapPosition(kept) ? kept : null),
+                layers,
+                saved,
+                savedVersion: savedBase.version ?? null,
+                // Changes to saved layers which the server hasn't taken,
+                // and the list they were made to
+                unsent: unsentLayers,
+                unsentBy: unsentLayers ? (unsentToken ?? undefined) : undefined,
+                savedBase: unsentLayers ? savedBase.records : undefined,
+                reordered: unsentLayers && savedBase.reordered ? true : undefined,
+                dates,
+                after,
+                before,
+                basemap,
+                rasterUrl,
+            });
+        }
+        // Typing and map moves happen many times a second
+        const storeViewSoon = debounce(storeViewNow, 1000);
+        const viewDidChange = () => {
+            viewChanged = true;
+            storeViewSoon();
+        };
+
+        // The first call of each is for the view as it was loaded
+        let viewWatched = false;
+        options.watch(["dates", "after", "before", "basemap", "rasterUrl"], () => {
+            if (viewWatched) viewDidChange();
+            viewWatched = true;
+        });
+        let layersWatched = false;
+        options.watch(["layers", "saved"], () => {
+            // Not what the server's answer made of them: that is stored
+            // apart (see `storeSavedLayers`)
+            if (layersWatched) {
+                if (layersKey() !== serverKey) {
+                    leftServerKey = true;
+                    viewDidChange();
+                } else if (leftServerKey) {
+                    viewDidChange();
+                }
+            }
+            layersWatched = true;
+        });
+        map.on("moveend", () => {
+            if (!mapPlaced) return;
+            mapMoved = true;
+            viewDidChange();
+        });
+
+        // The server's saved layers changed, and nothing was changed here.
+        // That is put into the view as it is stored now, which another tab
+        // may have stored since this one opened: its order, what it shows
+        // and hides, its dates, its basemap, and its place all stay.
+        function storeSavedLayers() {
+            // All of the view is about to be stored, or there are changes
+            // here which the stored view holds as they are
+            if (viewChanged || unsentLayers) return;
+            const kept = loadStoredView();
+            if (!kept) return;
+            // Another tab has changes of its own to send
+            if (kept.unsent === true && (kept.unsentBy ?? null) !== unsentToken) return;
+
+            const layers = normalizeLayers(kept.layers, presets);
+            const allWasSaved = storedIds(kept.saved).includes(ALL_LAYER_ID);
+            const next = {
+                ...kept,
+                ...(savedBase.none
+                    ? { layers: allWasSaved ? withDefaultAllLayer(layers, presets) : layers, saved: [] }
+                    : reconcileLayers(layers, storedIds(kept.saved), savedBase.records, presets)),
+                savedVersion: savedBase.version ?? null,
+                unsent: false,
+            };
+            for (const key of ["unsentBy", "savedBase", "reordered"]) delete next[key];
+            if (JSON.stringify(next) !== JSON.stringify(kept)) storeView(next);
+        }
+        window.addEventListener("pagehide", () => {
+            // A change to the saved layers which was waiting to be sent
+            if (unsentLayers) sendLayers();
+            storeViewNow();
+        });
+
+        // A link pasted into the address of this tab
+        window.addEventListener("hashchange", () => {
+            const position = takeLinkedPosition();
+            if (!position) return;
+            mapPlaced = true;
+            map.jumpTo({
+                center: [position.lon, position.lat],
+                zoom: position.zoom,
+                bearing: position.bearing,
+                pitch: position.pitch,
+            });
+        });
+
+        // Move the map to hold all of `boxes` (`{ west, south, east, north }`,
+        // or null for nothing). Returns false if there is nothing to hold.
+        function fitBoxes(boxes, duration) {
+            const sides = ["west", "south", "east", "north"];
+            const found = boxes.filter((box) => box && sides.every((side) => Number.isFinite(box[side])));
+            if (found.length === 0) return false;
+
+            // The map can't show the poles
+            const lat = (value) => clamp(value, -85, 85);
+            const { clientWidth, clientHeight } = map.getContainer();
+            const padding = Math.max(0, Math.min(48, clientWidth / 8, clientHeight / 8));
+            // The open panel covers the left side. Keep clear of it if that
+            // leaves at least half of the map.
+            const covered =
+                nodes.panelToggle.ariaExpanded === "true" ? nodes.panelBody.clientWidth + 32 : 0;
+            const left = covered <= clientWidth / 2 ? covered : 0;
+            map.fitBounds(
+                [
+                    [Math.min(...found.map((b) => b.west)), lat(Math.min(...found.map((b) => b.south)))],
+                    [Math.max(...found.map((b) => b.east)), lat(Math.max(...found.map((b) => b.north)))],
+                ],
+                {
+                    padding: { top: padding, bottom: padding, right: padding, left: left + padding },
+                    maxZoom: globalThis.MAX_ZOOM,
+                    duration,
+                },
+            );
+            return true;
+        }
+
+        const fetchBounds = (query) =>
+            fetch(`/api/activity-bounds?${query}`)
+                .then((res) => (res.ok ? res.json() : null))
+                .catch(() => null);
+
+        if (!mapPlaced) {
+            fetchBounds("").then((box) => {
+                // Not if the map was moved by hand in the meantime
+                if (!mapPlaced) fitBoxes([box], 0);
+                mapPlaced = true;
+            });
+            for (const type of ["dragstart", "zoomstart"]) {
+                map.once(type, (ev) => {
+                    if (ev.originalEvent) mapPlaced = true;
+                });
+            }
+        }
+
+        // GPX files, to look at over the heatmap. They
+        // are read in the browser and go no further.
+        // A file with no color of its own is drawn to stand out from the
+        // basemap: light on a dark one, dark on a light one.
+        function gpxColors() {
+            const theme = basemapTheme(options.$basemap) ?? currentTheme();
+            return theme === "light"
+                ? { lineColor: "#111111", casingColor: "#ffffff" }
+                : { lineColor: "#ffffff", casingColor: "#000000" };
+        }
+
+        // The files are listed with the layers, as layers which last until
+        // the page is reloaded.
+        let gpxFileCount = 0;
+        const gpxOverlay = new GpxOverlay(map, {
+            listFiles: false,
+            ...gpxColors(),
+            // New map layers are on top of the map, and belong where the
+            // list has their file
+            onLayers: () => {
+                try {
+                    orderMapLayers();
+                } catch {
+                    // The style is still loading; "styledata" comes
+                }
+            },
+            onChange: (overlay) => {
+                const count = overlay.files.length;
+                // Show where the new file is listed. Not on a narrow
+                // window, where the panel would cover the map and what is
+                // said about files which couldn't be shown.
+                if (count > gpxFileCount && window.innerWidth >= 640) setPanelOpen(true);
+                gpxFileCount = count;
+                renderLayerList();
+            },
+        });
+        options.watch(["$basemap"], () => gpxOverlay.setColors(gpxColors()));
+
+        // With tilt and rotate off, the map stays flat and north up however
+        // it's asked to move: by mouse, touch, keys, or a link.
+        function flattenMap() {
+            if (map.getPitch() !== 0 || map.getBearing() !== 0) {
+                map.jumpTo({ pitch: 0, bearing: 0 });
+            }
+        }
+
+        // Only the buttons go: the map zooms by the wheel, a pinch, and the
+        // keyboard all the same
+        function applyZoomPreference() {
+            map.getContainer().classList.toggle("--no-zoom", !preferences.get("zoom"));
+        }
+        applyZoomPreference();
+
+        function applyRotatePreference() {
+            const rotate = preferences.get("rotate");
+            if (rotate) {
+                map.dragRotate.enable();
+                map.touchZoomRotate.enableRotation();
+                map.touchPitch.enable();
+                map.keyboard.enableRotation();
+            } else {
+                map.dragRotate.disable();
+                map.touchZoomRotate.disableRotation();
+                map.touchPitch.disable();
+                map.keyboard.disableRotation();
+                flattenMap();
+            }
+            // The compass button has nothing to do on a map that can't turn
+            map.getContainer().classList.toggle("--no-rotate", !rotate);
+        }
+
+        map.on("moveend", () => {
+            if (!preferences.get("rotate")) flattenMap();
+        });
+        applyRotatePreference();
+
+        // The server's reply to a filter it can't read starts with how it
+        // came to read it. Leave what is wrong with the filter.
+        function plainWarning(text) {
+            const plain = text
+                .replace(/^Failed to deserialize query string: /, "")
+                .replace(/^filter: invalid filter: /, "Invalid filter: ");
+            return plain.charAt(0).toUpperCase() + plain.slice(1);
+        }
+
+        // How many activities `query` selects: `{ count }`, or `{ warning }`
+        // with what the server says is wrong with it
+        const fetchActivityCount = (query) =>
+            fetch(`/api/activity-count?${query}`)
+                .then(async (res) => [res.status, await res.text()])
+                .catch(() => [0, "Couldn't reach the server."])
+                .then(([status, text]) =>
+                    status === 200
+                        ? { count: text, warning: null }
+                        : { count: null, warning: plainWarning(text) || `The server returned an error (${status}).` },
+                );
+
+        // The count in the panel: how many activities the map is drawing,
+        // of how many there are. Drawn are those in the view's dates which
+        // are in a layer that is shown. With no shown layer taking every
+        // activity, that is those matching any of the shown layers'
+        // filters, which is asked as one filter: each in parentheses, with
+        // `||` between. A layer whose filter the server can't read draws
+        // nothing, and is left out.
+        let countRequest = 0;
+        async function updateActivityCount() {
+            const { after, before } = options;
+            const request = ++countRequest;
+            const shown = options.layers.filter(
+                (l) => l.shown !== false && !(l.filter && filterProblems.get(l.filter) === true),
+            );
+            const every = shown.some((l) => !l.filter);
+            const any = [...new Set(shown.map((l) => l.filter))].map((f) => `(${f})`).join(" || ");
+            const dates = encodeQueryString({ before, after });
+            // The server takes a filter of so many bytes and no more
+            const fits = new TextEncoder().encode(any).length <= LAYER_FILTER_MAX;
+
+            const [all, dated, matching] = await Promise.all([
+                fetchActivityCount(""),
+                after || before ? fetchActivityCount(dates) : null,
+                every || shown.length === 0 || !fits
+                    ? null
+                    : fetchActivityCount(encodeQueryString({ before, after, filter: any })),
+            ]);
+
+            // A slow reply for an older question
+            if (request !== countRequest) return;
+
+            const inDates = dated ?? all;
+            const drawn =
+                shown.length === 0 ? 0 : every ? inDates.count : (matching?.count ?? null);
+            const fmt = new Intl.NumberFormat();
+            const total = all.count == null ? null : +all.count;
+            const noun = total === 1 ? "activity" : "activities";
+            // Without a count, don't leave the last one looking current
+            if (total == null) {
+                nodes.activityCount.innerText = "• • • activities";
+                nodes.activityCount.title = "";
+            } else if (drawn == null) {
+                // How many are drawn isn't known (eg: the layers' filters
+                // are too long together to ask about as one)
+                nodes.activityCount.innerText = `${fmt.format(total)} ${noun} in the database`;
+                nodes.activityCount.title = "How many of them the map is showing couldn't be counted.";
+            } else {
+                nodes.activityCount.innerText =
+                    +drawn === total
+                        ? `${fmt.format(total)} ${noun}`
+                        : `${fmt.format(+drawn)} of ${fmt.format(total)} ${noun} shown`;
+                nodes.activityCount.title =
+                    "Activities in the dates and in a layer that is shown, of every activity in the database.";
+            }
+            // What is wrong with the dates, if anything is
+            const warning = inDates.warning ?? all.warning;
+            warning != null
+                ? nodes.warnings.replaceChildren(createElement.div({}, warning))
+                : nodes.warnings.replaceChildren();
+        }
+
+        // With a mouse, the dates get a calendar of our own, which shows
+        // the days outside the range plainly. A phone or tablet keeps its
+        // own date picker. This is before the inputs are listened to, so
+        // that the calendar hears of typing first.
+        if (useOwnDatePicker()) {
+            createDatePicker(nodes.after, { empty: "min" });
+            createDatePicker(nodes.before, { empty: "max" });
+        }
+
+        // The dates are the view's: every layer is drawn within them. A
+        // date box holding text which isn't a date yet changes nothing.
+        for (const key of ["after", "before"]) {
+            const el = nodes[key];
+            el.value = options[key] ?? "";
+            el.addEventListener("input", () => {
+                const text = el.value;
+                if (text !== "" && !isIsoDate(text)) return;
+                options.dates = "custom";
+                options[key] = text || null;
+            });
+        }
+
+        // The list of date ranges, and the two boxes of a custom one. A box
+        // with text which isn't a date yet is left to whoever is typing.
+        function updateDateInputs() {
+            nodes.datesSelect.value = options.dates;
+            nodes.customDates.hidden = options.dates !== "custom";
+            if (options.dates === "custom") return;
+            for (const key of ["after", "before"]) {
+                nodes[key].value = options[key] ?? "";
+                nodes[key].removeAttribute("aria-invalid");
+            }
+        }
+        updateDateInputs();
+
+        // Changing to a custom range starts it at the dates shown until then
+        nodes.datesSelect.addEventListener("input", () => {
+            options.dates = nodes.datesSelect.value;
+            followDates();
+        });
+
+        // "Last 30 days" moves on by a day at midnight, also in a page which
+        // is left open
+        function followDates() {
+            const range = datesOfRange(options.dates);
+            if (!range) return;
+            if (options.after !== range.after) options.after = range.after;
+            if (options.before !== range.before) options.before = range.before;
+        }
+        setInterval(followDates, 60_000);
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) followDates();
+        });
+
+        // The date pickers offer the days that have activities. `dates` is
+        // the first and last of those days, or null when there are none.
+        // The start date takes in the whole of its day and the end date
+        // stops short of its day, so the end date which takes in the last
+        // activity is the day after it. A date from outside the range is
+        // left as it is: it selects the same activities as the nearest date
+        // in the range would.
+        function updateDateLimits(dates) {
+            const day = /^\d{4}-\d{2}-\d{2}$/;
+            const nextDay = (date) => {
+                const next = new Date(`${date}T00:00:00Z`);
+                next.setUTCDate(next.getUTCDate() + 1);
+                return next.toJSON()?.slice(0, 10) ?? "";
+            };
+
+            const limits = { after: {}, before: {} };
+            if (day.test(dates?.first) && day.test(dates?.last) && dates.first <= dates.last) {
+                limits.after = { min: dates.first, max: dates.last };
+                limits.before = { min: nextDay(dates.first), max: nextDay(dates.last) };
+            }
+            for (const [key, { min, max }] of Object.entries(limits)) {
+                const el = nodes[key];
+                day.test(min) ? (el.min = min) : el.removeAttribute("min");
+                // Without a limit, a year can be typed with more than four digits
+                el.max = day.test(max) ? max : "9999-12-31";
+            }
+        }
+        updateDateLimits(globalThis.ACTIVITY_DATES);
+
+        function refreshDateLimits() {
+            fetch("/api/activity-dates")
+                .then((res) => (res.ok ? res.json() : Promise.reject()))
+                .then((dates) => updateDateLimits(dates))
+                .catch(() => {
+                    // The limits stay as they were
+                });
+        }
+
+        // Changes to the layers. Each makes a new list, which goes through
+        // the same check as a list read from storage.
+        const setLayers = (layers) => (options.layers = normalizeLayers(layers, presets));
+        const ownLayerCount = () =>
+            options.layers.filter((layer) => layer.id !== ALL_LAYER_ID).length;
+
+        // Saved layers are kept in the database, for every browser. One
+        // which isn't saved is this browser's alone. Whoever can write
+        // changes the saved ones; anyone else can show, hide, and reorder
+        // them for themselves, and nothing more.
+        const isSaved = (id) => options.saved.includes(id);
+        const canEdit = (id) => writeAccess.canWrite || !isSaved(id);
+        const setSaved = (ids) =>
+            (options.saved = options.layers.map((layer) => layer.id).filter((id) => ids.includes(id)));
+
+        // A layer as it's sent. Whether it's shown is each browser's own
+        // and isn't saved: the server wants the field, so it gets the
+        // same answer every time.
+        const wireRecord = (layer) => ({ ...layerRecord(layer), shown: layer.id === ALL_LAYER_ID });
+        const savedRecords = () =>
+            options.layers.filter((layer) => isSaved(layer.id)).map(wireRecord);
+
+        // The saved list this tab's changes are made to: the one the
+        // server last gave or took, and the version it counted it as.
+        // What this tab has changed is the difference between that list
+        // and its own saved layers (see `mergeSavedLayers`), so a save
+        // from another tab is neither undone nor lost. Until the server
+        // answers, the list is what this browser had the last time, and
+        // the version (undefined if it was never heard) may be an old one.
+        const savedBase = {
+            records: checkSavedLayers(unsentLayers ? stored?.savedBase : savedRecords(), presets),
+            version: Number.isSafeInteger(stored?.savedVersion) ? stored.savedVersion : undefined,
+            // A saved layer was moved here, and that hasn't been sent
+            reordered: unsentLayers && stored?.reordered === true,
+        };
+        // The saved list as it would be sent now
+        const pendingLayers = () =>
+            mergeSavedLayers(savedBase.records, savedRecords(), savedBase.records, savedBase.reordered).layers;
+        const pendingChanges = () =>
+            JSON.stringify(pendingLayers()) !== JSON.stringify(savedBase.records);
+
+        function showLayerMessage(text = "") {
+            const waiting =
+                unsentLayers && !writeAccess.canWrite && writeAccess.mode === "passphrase"
+                    ? "Changes to saved layers haven't been saved. Unlock to save them."
+                    : "";
+            nodes.layerMessage.textContent = text || waiting;
+        }
+
+        // Take the saved list as the server has it now: null if it has
+        // none. `base` is the list this tab's changes were made to. Those
+        // changes are kept, on top of what the server has. Gives a line to
+        // show, if something happened which needs saying.
+        function takeSavedLayers(server, version, base = savedBase.records) {
+            let notice = "";
+            const before = JSON.stringify([layersKey(), unsentLayers]);
+            // Whether this tab has changes of its own to keep
+            const ownChanges =
+                JSON.stringify(mergeSavedLayers(base, savedRecords(), base, savedBase.reordered).layers) !==
+                JSON.stringify(base);
+            savedBase.none = server === null;
+            if (server === null) {
+                // The server has no saved layers at all (eg: a new
+                // database). What was saved is kept here, as this
+                // browser's own, and nothing of it is sent back. The
+                // gradient of the layer of every activity was the old
+                // database's, and goes with it, unless it was changed
+                // here since.
+                const had = new Set(base.map((layer) => layer.id));
+                const look = (list) => {
+                    const all = list.find((layer) => layer.id === ALL_LAYER_ID);
+                    return all && JSON.stringify([all.color, all.gradient]);
+                };
+                if (had.has(ALL_LAYER_ID) && look(base) === look(options.layers)) {
+                    const layers = withDefaultAllLayer(options.layers, presets);
+                    if (JSON.stringify(layers) !== JSON.stringify(options.layers)) setLayers(layers);
+                }
+                setSaved(options.saved.filter((id) => !had.has(id)));
+                savedBase.records = [];
+            } else {
+                const records = checkSavedLayers(server, presets);
+                const { layers: merged, orphans } = mergeSavedLayers(base, savedRecords(), records, savedBase.reordered);
+                // A layer edited here which someone removed is not put
+                // back. It stays, as this browser's own.
+                const names = options.layers.filter((layer) => orphans.includes(layer.id)).map((layer) => `“${layer.name}”`);
+                if (names.length > 0) {
+                    notice = `${names.join(", ")} ${names.length > 1 ? "were" : "was"} removed from the saved layers elsewhere, and ${names.length > 1 ? "are" : "is"} kept in this browser.`;
+                }
+                const { layers, saved } = reconcileLayers(
+                    options.layers,
+                    options.saved.filter((id) => !orphans.includes(id)),
+                    merged,
+                    presets,
+                );
+                if (JSON.stringify(layers) !== JSON.stringify(options.layers)) setLayers(layers);
+                if (JSON.stringify(saved) !== JSON.stringify(options.saved)) options.saved = saved;
+                savedBase.records = records;
+            }
+            savedBase.version = version;
+            if (options.saved.length > 0 && !isSaved(ALL_LAYER_ID)) setSaved([...options.saved, ALL_LAYER_ID]);
+            // An answer which had to be put right (eg: too many layers, or
+            // none for all activities) differs from what the page made of
+            // it. That is not a change of this tab's, and isn't sent back
+            // unasked.
+            // The list as it would be sent, which is in the server's order
+            if (server !== null && !ownChanges) savedBase.records = pendingLayers();
+            unsentLayers = pendingChanges();
+            if (!unsentLayers) savedBase.reordered = false;
+            serverKey = layersKey();
+            leftServerKey = false;
+            // A layer kept here against the server's answer is a change
+            // of this tab's own. The rest is the server's.
+            if (notice) viewDidChange();
+            else if (JSON.stringify([serverKey, unsentLayers]) !== before) storeSavedLayers();
+            return notice;
+        }
+
+        // Send this tab's changes to the saved layers. One request at a
+        // time: a change made meanwhile goes in the next.
+        let sendingLayers = false;
+        async function sendLayers() {
+            if (sendingLayers || !writeAccess.canWrite) return;
+            sendingLayers = true;
+            let notice = "";
+            try {
+                // A few times at most, if another tab keeps saving first
+                for (let tries = 0; tries <= 4; tries++) {
+                    if (savedBase.version === undefined) {
+                        const answer = await fetchSavedLayers();
+                        if (!answer) return showLayerMessage("Not saved. Couldn't reach the server.");
+                        notice = takeSavedLayers(answer.layers, answer.version) || notice;
+                    }
+                    const layers = pendingLayers();
+                    if (JSON.stringify(layers) === JSON.stringify(savedBase.records)) {
+                        unsentLayers = false;
+                        savedBase.reordered = false;
+                        return showLayerMessage(notice);
+                    }
+                    if (tries === 4) break;
+
+                    // A layer moved while this is on its way is for the next
+                    const reordered = savedBase.reordered;
+                    savedBase.reordered = false;
+                    const { layers: stored, version, conflict, problem, status } = await putSavedLayers(layers, savedBase.version);
+                    // Saving changes the database, but no tile
+                    server?.expectChange();
+                    if (conflict) {
+                        // Another tab saved first: make the changes again
+                        // to its list
+                        savedBase.reordered ||= reordered;
+                        notice = takeSavedLayers(conflict.layers, conflict.version) || notice;
+                        continue;
+                    }
+                    if (problem) {
+                        savedBase.reordered ||= reordered;
+                        // The passphrase isn't the server's any more
+                        if (status === 401) writeAccess.lock();
+                        return showLayerMessage(
+                            status === 401
+                                ? "The server didn't take the passphrase. Unlock to save your changes."
+                                : `Not saved. ${problem}`,
+                        );
+                    }
+                    // What was sent is what this tab has changed since
+                    notice = takeSavedLayers(stored, version, layers) || notice;
+                }
+                showLayerMessage("Not saved. The saved layers keep changing on the server.");
+            } finally {
+                sendingLayers = false;
+                // What was sent was stored as it was changed. What is left
+                // is that it has been sent.
+                viewChanged ? storeViewSoon() : storeSavedLayers();
+            }
+        }
+        const sendLayersSoon = debounce(sendLayers, 400);
+
+        // After a change made here. `saved` is the new list of saved ids,
+        // if the change was to that.
+        function layersChanged(saved = null) {
+            if (saved) setSaved(saved);
+            if (!writeAccess.canWrite) return;
+            // The layer of every activity is saved along with the first
+            // layer that is, as the server keeps it in the list
+            if (options.saved.length > 0 && !isSaved(ALL_LAYER_ID)) setSaved([...options.saved, ALL_LAYER_ID]);
+            if (!pendingChanges()) {
+                // Nothing to send, or back to what the server has
+                savedBase.reordered = false;
+                if (unsentLayers) {
+                    unsentLayers = false;
+                    showLayerMessage();
+                    viewDidChange();
+                }
+                return;
+            }
+            unsentLayers = true;
+            viewDidChange();
+            sendLayersSoon();
+        }
+
+        function updateLayer(id, props) {
+            // Whether it's shown is each browser's own choice
+            const own = Object.keys(props).every((key) => key === "shown");
+            if (!own && !canEdit(id)) return;
+            setLayers(options.layers.map((layer) => (layer.id === id ? { ...layer, ...props } : layer)));
+            if (own) return;
+            // A change to the layer of every activity is one to keep
+            layersChanged(writeAccess.canWrite && id === ALL_LAYER_ID ? [...options.saved, id] : null);
+        }
+
+        // A new layer goes on top, in a gradient which stands apart from
+        // the ones in use. Whoever can write gets a saved layer, unless
+        // `saved` says otherwise.
+        const unusedColor = () =>
+            pickPreset(presetList, basemapTheme(options.$basemap) ?? "dark", options.$layers.map((layer) => layer.stops));
+
+        function addLayer(props, saved = writeAccess.canWrite) {
+            if (ownLayerCount() >= MAX_LAYERS) return null;
+            // A gradient of its own leaves no color to pick
+            const color = props.color ?? (props.gradient ? null : unusedColor());
+            const layer = normalizeLayer({ id: newLayerId(), ...props, color }, presets);
+            setLayers([layer, ...options.layers]);
+            layersChanged(saved && writeAccess.canWrite ? [...options.saved, layer.id] : null);
+            return layer.id;
+        }
+
+        function removeLayer(id) {
+            if (id === ALL_LAYER_ID || !canEdit(id)) return;
+            setLayers(options.layers.filter((layer) => layer.id !== id));
+            layersChanged(options.saved.filter((other) => other !== id));
+        }
+
+        // Keep a layer in the database, or take it out and leave it here
+        function saveLayer(id, saved) {
+            if (!writeAccess.canWrite || id === ALL_LAYER_ID || isSaved(id) === saved) return;
+            layersChanged(saved ? [...options.saved, id] : options.saved.filter((other) => other !== id));
+        }
+
+        // The heatmap layers, in a new order
+        function reorderLayers(ids) {
+            const layers = ids.map((id) => options.layers.find((layer) => layer.id === id)).filter(Boolean);
+            if (layers.length !== options.layers.length) return;
+            const order = options.saved.join();
+            setLayers(layers);
+            setSaved(options.saved);
+            if (writeAccess.canWrite && options.saved.join() !== order) savedBase.reordered = true;
+            layersChanged();
+        }
+
+        // The list is the heatmap layers with the GPX files being viewed
+        // among them, top first, and the map is drawn in that order. The
+        // heatmap layers are `options.layers`, which knows nothing of the
+        // files: where each file is, is kept here, as the order the rows
+        // were last in. A file stays over the layer it was over, whatever
+        // becomes of the layers around it, and a new file goes on top.
+        let rowOrder = [];
+        const layerKey = (id) => `layer:${id}`;
+        const gpxKey = (id) => `gpx:${id}`;
+        function layerRows() {
+            const layers = options.$layers;
+            const heat = layers.map((layer) => layerKey(layer.id));
+            const files = new Map(gpxOverlay.files.map((file) => [gpxKey(file.id), file]));
+
+            const over = new Map(heat.map((key) => [key, []]));
+            const under = [];
+            rowOrder.forEach((key, i) => {
+                if (!files.has(key)) return;
+                const below = rowOrder.slice(i + 1).find((other) => over.has(other));
+                (below ? over.get(below) : under).push(key);
+            });
+            const fresh = [...files.keys()].filter((key) => !rowOrder.includes(key)).reverse();
+
+            rowOrder = [...fresh, ...heat.flatMap((key) => [...over.get(key), key]), ...under];
+            return rowOrder.map((key) =>
+                files.has(key)
+                    ? { key, name: files.get(key).name, file: files.get(key) }
+                    : { key, name: layers[heat.indexOf(key)].name, layer: layers[heat.indexOf(key)] },
+            );
+        }
+
+        // A heatmap layer to another place among the heatmap layers
+        function moveLayer(id, to) {
+            const ids = options.layers.map((layer) => layer.id);
+            const target = ids[clamp(to, 0, ids.length - 1)];
+            moveRow(layerKey(id), layerRows().findIndex((row) => row.key === layerKey(target)));
+        }
+
+        function moveRow(key, to) {
+            const rows = layerRows();
+            const keys = rows.map((row) => row.key);
+            const from = keys.indexOf(key);
+            const target = clamp(to, 0, keys.length - 1);
+            if (from === -1 || from === target) return;
+            keys.splice(from, 1);
+            keys.splice(target, 0, key);
+            rowOrder = keys;
+
+            const ids = keys.filter((other) => other.startsWith("layer:")).map((other) => other.slice(6));
+            if (ids.join() !== options.layers.map((layer) => layer.id).join()) {
+                reorderLayers(ids);
+            } else {
+                // Only a GPX file changed places
+                renderLayerList();
+                updateMapLayers();
+            }
+            nodes.layerStatus.textContent = `${rows[from].name} moved to ${target + 1} of ${keys.length}`;
+        }
+
+                // Ask the server for the saved layers, and bring the list in line.
+        // Changes made here which it hasn't taken are kept, and sent if
+        // this page may write.
+        let fetchingLayers = false;
+        async function refreshSavedLayers() {
+            if (fetchingLayers || sendingLayers) return;
+            if (unsentLayers && writeAccess.canWrite) return void sendLayers();
+            fetchingLayers = true;
+            try {
+                const answer = await fetchSavedLayers();
+                // The server couldn't be asked: carry on with what's here
+                if (!answer || sendingLayers) return;
+                // Not under a window or a drag, which hold a layer as it was
+                if (document.querySelector("dialog.modal") || nodes.layerList.querySelector(".--dragging")) return;
+
+                const notice = takeSavedLayers(answer.layers, answer.version);
+                if (unsentLayers && writeAccess.canWrite) sendLayers();
+                else if (notice || unsentLayers) showLayerMessage(notice);
+            } finally {
+                fetchingLayers = false;
+            }
+        }
+
+        // Another tab or browser may have saved since. Ask again when this
+        // one is come back to, at most every few seconds.
+        let layersAsked = 0;
+        function refreshSavedLayersSoon() {
+            if (document.visibilityState !== "visible" || Date.now() - layersAsked < 3000) return;
+            layersAsked = Date.now();
+            refreshSavedLayers();
+        }
+        window.addEventListener("focus", refreshSavedLayersSoon);
+        document.addEventListener("visibilitychange", refreshSavedLayersSoon);
+
+        // A layer whose filter the server can't read draws nothing. Each
+        // filter is asked about once, and its row says so.
+        const filterProblems = new Map();
+        function checkLayerFilters() {
+            for (const { filter } of options.layers) {
+                if (!filter || filterProblems.has(filter)) continue;
+                // Longer than the server takes: no need to ask
+                if (filter.length > LAYER_FILTER_MAX) {
+                    filterProblems.set(filter, true);
+                    renderLayerList();
+                    updateActivityCount();
+                    continue;
+                }
+                filterProblems.set(filter, false);
+                fetch(`/api/activity-count?${encodeQueryString({ filter })}`)
+                    .then((res) => {
+                        // Told apart from a server which is down
+                        if (res.status !== 400) return;
+                        filterProblems.set(filter, true);
+                        renderLayerList();
+                        // It was counted on as a layer which draws
+                        updateActivityCount();
+                    })
+                    .catch(() => filterProblems.delete(filter));
+            }
+        }
+
+        const eyeIcon = (hidden) =>
+            `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8c1.6-2.8 3.8-4.2 6.5-4.2s4.9 1.4 6.5 4.2c-1.6 2.8-3.8 4.2-6.5 4.2S3.1 10.8 1.5 8z" /><circle cx="8" cy="8" r="1.9" />${hidden ? '<path d="M3 13L13 3" />' : ""}</svg>`;
+        const GRIP_ICON =
+            '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="6" cy="3.5" r="1.1" /><circle cx="10" cy="3.5" r="1.1" /><circle cx="6" cy="8" r="1.1" /><circle cx="10" cy="8" r="1.1" /><circle cx="6" cy="12.5" r="1.1" /><circle cx="10" cy="12.5" r="1.1" /></svg>';
+        const USE_ICON =
+            '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4" /></svg>';
+
+        const ZOOM_ICON =
+            '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.25" /><path d="M8 1.5v2.25M8 12.25v2.25M1.5 8h2.25M12.25 8h2.25" /></svg>';
+
+        // Dragging a row. The rows are all one height, so the row being
+        // dragged follows the pointer and the ones it passes step out of
+        // its way. Nothing changes until it's let go. By its handle a row
+        // is dragged at once. By its name (`after` pixels of movement),
+        // only once the pointer has moved that far, with a mouse or a pen:
+        // less is a click, and a finger there scrolls the list.
+        function dragLayer(ev, key, row, after = 0) {
+            if (ev.pointerType === "mouse" && ev.button !== 0) return;
+            if (after && ev.pointerType === "touch") return;
+            const handle = ev.currentTarget;
+            const rows = [...nodes.layerList.querySelectorAll(".__layer")];
+            const from = rows.indexOf(row);
+            if (from === -1 || rows.length < 2) return;
+
+            const pointerId = ev.pointerId;
+            const height = row.getBoundingClientRect().height;
+            const startY = ev.clientY;
+            let to = from;
+            let started = false;
+            const start = () => {
+                started = true;
+                handle.focus();
+                handle.setPointerCapture(pointerId);
+                row.classList.add("--dragging");
+                window.addEventListener("keydown", escape, true);
+            };
+
+            const move = (ev) => {
+                if (!started) {
+                    if (Math.abs(ev.clientY - startY) < after) return;
+                    start();
+                }
+                const dy = clamp(ev.clientY - startY, -from * height, (rows.length - 1 - from) * height);
+                to = from + Math.round(dy / height);
+                rows.forEach((other, i) => {
+                    const step =
+                        i === from ? dy : from < i && i <= to ? -height : to <= i && i < from ? height : 0;
+                    other.style.transform = step ? `translateY(${step}px)` : "";
+                });
+            };
+            const finish = (ev) => {
+                handle.removeEventListener("pointermove", move);
+                handle.removeEventListener("pointerup", finish);
+                handle.removeEventListener("pointercancel", finish);
+                window.removeEventListener("keydown", escape, true);
+                if (!started) return;
+                if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+                row.classList.remove("--dragging");
+                rows.forEach((other) => (other.style.transform = ""));
+                // The click which ends a drag isn't one on the name
+                if (after) {
+                    const swallow = (click) => {
+                        click.stopPropagation();
+                        click.preventDefault();
+                    };
+                    handle.addEventListener("click", swallow, { capture: true, once: true });
+                    setTimeout(() => handle.removeEventListener("click", swallow, { capture: true }));
+                }
+                if (ev.type === "pointerup") moveRow(key, to);
+            };
+            // Escape puts the row back where it was
+            const escape = (ev) => {
+                if (ev.key !== "Escape") return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                finish(ev);
+            };
+            if (!after) {
+                ev.preventDefault();
+                start();
+            }
+            handle.addEventListener("pointermove", move);
+            handle.addEventListener("pointerup", finish);
+            handle.addEventListener("pointercancel", finish);
+        }
+
+        // The list reads top down, the way everything is stacked on the
+        // map. In a row: the handle it's moved by, its name (with its
+        // color, and an eye for whether it's shown) which shows or hides
+        // it, and the pencil which opens its window.
+        function renderLayerList() {
+            const { div, button, span } = createElement;
+            const rows = layerRows();
+            const focused = document.activeElement?.dataset.layerControl;
+            const editors = preferences.get("editors");
+            // A layer which is only in this browser is marked, where there
+            // is another kind to tell it from: saved layers, or the means
+            // to save one
+            const tagOwn = options.saved.length > 0 || writeAccess.canWrite;
+            const canUnlock = writeAccess.mode === "passphrase";
+
+            nodes.layerList.classList.toggle("--single", rows.length < 2);
+            nodes.layerList.replaceChildren(
+                ...rows.map(({ key, name, layer, file }, i) => {
+                    const shown = layer ? layer.shown : file.shown;
+                    const control = layer ? layer.id : `gpx-${file.id}`;
+                    const row = div({
+                        class: `__layer${file ? " --gpx" : ""}${shown ? "" : " --hidden"}`,
+                        "data-layer-id": layer ? layer.id : `gpx:${file.id}`,
+                    });
+
+                    const grip = button({
+                        type: "button",
+                        class: "__grip",
+                        title: "Drag to reorder. With the keyboard: the up and down arrow keys.",
+                        "aria-label": `Reorder ${name}: ${i + 1} of ${rows.length}, from the top`,
+                        "data-layer-control": `move-${control}`,
+                        pointerdown: (ev) => dragLayer(ev, key, row),
+                        keydown: (ev) => {
+                            const step = { ArrowUp: -1, ArrowDown: 1 }[ev.key];
+                            if (!step) return;
+                            ev.preventDefault();
+                            moveRow(key, i + step);
+                        },
+                    });
+                    grip.innerHTML = GRIP_ICON;
+
+                    const toggle = () =>
+                        layer ? updateLayer(layer.id, { shown: !shown }) : gpxOverlay.setShown(file.id, !shown);
+                    // What the name says to a screen reader by being
+                    // pressed or not, for the eye: not a control of its
+                    // own, though a click on it does the same
+                    const eye = span({ class: "__eye", "aria-hidden": "true", "data-layer-control": `toggle-${control}`, click: toggle });
+                    eye.innerHTML = eyeIcon(!shown);
+
+                    const stops = layer ? parseGradient(layer.stops) : null;
+                    const broken = layer?.filter && filterProblems.get(layer.filter) === true;
+                    const own = layer && tagOwn && layer.id !== ALL_LAYER_ID && !isSaved(layer.id);
+                    const ownTag = span({
+                        class: "__tag --icon",
+                        role: "img",
+                        "aria-label": "Not shared",
+                        title: "Not shared. This layer is kept in this browser, and only you see it.",
+                    });
+                    ownTag.innerHTML = PERSON_ICON;
+                    const points = file ? new Intl.NumberFormat().format(file.points) : null;
+                    const nameButton = button(
+                        {
+                            type: "button",
+                            class: "__name",
+                            title: `${layer ? (layer.filter ?? "Every activity") : `A GPX file being viewed, until the page is reloaded (${points} points)`}. Click to ${shown ? "hide" : "show"} it.`,
+                            "aria-pressed": String(shown),
+                            "data-layer-control": `name-${control}`,
+                            click: toggle,
+                            pointerdown: (ev) => dragLayer(ev, key, row, 5),
+                        },
+                        [
+                            div({
+                                class: "__swatch",
+                                style: { background: file ? file.color : stops?.length ? gradientCss(stops) : "none" },
+                            }),
+                            // Shown after the name (see `.__tag`)
+                            file ? span({ class: "__tag", title: "A GPX file being viewed, until the page is reloaded" }, "GPX") : null,
+                            broken
+                                ? span({ class: "__tag --problem", title: "The server can't read this layer's filter, so nothing is drawn. Edit the layer to put it right." }, "Filter")
+                                : null,
+                            own
+                                ? ownTag
+                                : null,
+                            span({}, name),
+                        ],
                     );
 
-                if (count != null) nodes.activityCount.innerText = count;
+                    if (file) {
+                        const zoom = iconButton("Zoom to it", ZOOM_ICON, () => gpxOverlay.fit(file.id));
+                        zoom.setAttribute("aria-label", `Zoom to ${name}`);
+                        zoom.dataset.layerControl = `zoom-${control}`;
+                        const edit = iconButton("Edit layer", PENCIL_ICON, () => openGpxEditor(file.id));
+                        edit.setAttribute("aria-label", `Edit ${name}`);
+                        edit.dataset.layerControl = `edit-${control}`;
+                        const remove = iconButton("Remove layer", CLOSE_ICON, () =>
+                            createConfirmModal(file.name, null, () => removeGpx(file.id)),
+                        );
+                        remove.setAttribute("aria-label", `Remove ${name}`);
+                        remove.dataset.layerControl = `remove-${control}`;
+                        row.append(grip, eye, nameButton, zoom, edit, remove);
+                        return row;
+                    }
 
-                warnings != null
-                    ? nodes.warnings.replaceChildren(div({}, warnings))
-                    : nodes.warnings.replaceChildren();
-            })
-            .watch(["$tileUrl"], ({ $tileUrl }) => {
-                nodes.tileUrl.innerText = `${$tileUrl}`;
-            })
-            .watch((state) => {
-                const params = Object.entries(state)
-                    .filter(([k, v]) => !k.startsWith("$") && v != null);
-                setUrlHashParameters(params);
+                    const editable = canEdit(layer.id);
+                    // A saved layer is opened by whoever can write. If a
+                    // passphrase is what that takes, it's asked for first.
+                    const open = editable
+                        ? () => openLayerEditor(layer.id)
+                        : canUnlock
+                          ? () => createUnlockModal(() => openLayerEditor(layer.id))
+                          : null;
+
+                    const use = editors
+                        ? iconButton("Use this layer in JOSM, iD, or another program", USE_ICON, () => openUseLayer(layer.id))
+                        : null;
+                    if (use) {
+                        use.setAttribute("aria-label", `Use ${layer.name} in another program`);
+                        use.dataset.layerControl = `use-${layer.id}`;
+                    }
+
+                    const edit = editable
+                        ? iconButton("Edit layer", PENCIL_ICON, open)
+                        : canUnlock
+                          ? iconButton("A saved layer. Unlock to edit it.", LOCK_ICON, open)
+                          : span({ class: "__spacer --icon" });
+                    if (open) {
+                        edit.setAttribute("aria-label", editable ? `Edit ${layer.name}` : `Unlock to edit ${layer.name}`);
+                        edit.dataset.layerControl = `edit-${layer.id}`;
+                    }
+
+                    row.append(...[grip, eye, nameButton, use, edit].filter(Boolean));
+                    return row;
+                }),
+            );
+
+            // The list was rebuilt, so put focus back
+            if (focused) nodes.layerList.querySelector(`[data-layer-control="${focused}"]`)?.focus();
+        }
+
+        // After a row was removed: say so, and put focus on the row now in
+        // its place, or the last one
+        function rowRemoved(name, index) {
+            nodes.layerStatus.textContent = `${name} removed`;
+            const names = () => nodes.layerList.querySelectorAll(".__layer > .__name");
+            const focus = () => (names()[Math.min(index, names().length - 1)] ?? nodes.addLayer).focus();
+            // Now, as the window closes, and again once the list is rebuilt
+            focus();
+            setTimeout(focus, 50);
+        }
+        const rowIndex = (key) => layerRows().findIndex((row) => row.key === key);
+
+        function removeGpx(id) {
+            const file = gpxOverlay.files.find((file) => file.id === id);
+            if (!file) return;
+            const index = rowIndex(gpxKey(id));
+            gpxOverlay.remove(id);
+            rowRemoved(file.name, index);
+        }
+
+        // The window a GPX file is changed in, and removed from
+        function openGpxEditor(id) {
+            const file = gpxOverlay.files.find((file) => file.id === id);
+            if (!file) return;
+            let removed = false;
+            const modal = createGpxEditor(file, {
+                onSave: ({ name, color }) => {
+                    gpxOverlay.setName(id, name);
+                    if (color !== (file.ownColor ? file.color : null)) gpxOverlay.setColor(id, color);
+                },
+                onZoom: () => gpxOverlay.fit(id),
+                onRemove: () => {
+                    removed = true;
+                    removeGpx(id);
+                },
             });
+            modal.addEventListener("close", () => {
+                if (removed) return;
+                (nodes.layerList.querySelector(`[data-layer-control="edit-gpx-${id}"]`) ?? nodes.addLayer).focus();
+            });
+        }
 
-        const gradientEditor = new GradientEditor(
-            document.getElementById("gradient-editor"),
-            (gradient) => {
-                options.color = null;
-                options.gradient = gradient;
-            },
-        );
+        // A window which was opened from the layer list closes onto a list
+        // which may have been rebuilt, without the button that opened it.
+        // Focus goes to the button now in its place, or to "Add layer".
+        function refocusLayer(modal, control) {
+            modal.addEventListener("close", () => {
+                (
+                    nodes.layerList.querySelector(`[data-layer-control="${control}"]`) ??
+                    nodes.addLayer
+                ).focus();
+            });
+        }
 
-        options.watch(["$stops", "color"], ({ $stops, color }) => {
-            gradientEditor.setValue($stops);
-            nodes.presetSelect.value = color ?? "custom";
+        // The draft filter of a layer being edited, within the view's dates
+        const checkFilter = (filter) => {
+            const { after, before } = options;
+            return fetchActivityCount(encodeQueryString({ before, after, filter }));
+        };
+
+        // The window a layer is edited in, which is also where it's removed.
+        // `draft` is a layer which isn't in the list yet.
+        function openLayerEditor(id, draft = null) {
+            // A new layer's window opens on the color it would get, which
+            // can be changed there like any other
+            if (draft && !draft.color && !draft.gradient) draft = { ...draft, color: unusedColor() };
+            const layer = draft ?? options.layers.find((layer) => layer.id === id);
+            if (!layer || (!draft && !canEdit(id))) return;
+            const fixed = layer.id === ALL_LAYER_ID;
+            let removed = false;
+
+            const modal = createLayerEditor(layer, {
+                fixed,
+                isNew: draft != null,
+                properties: globalThis.ACTIVITY_PROPERTIES,
+                presetList,
+                themeColor: themeColor(options.$basemap),
+                check: checkFilter,
+                // Whoever can write says whether the layer is kept in the
+                // database. A new one is, unless they say otherwise.
+                saved: writeAccess.canWrite && !fixed ? (draft ? true : isSaved(id)) : null,
+                onSave: (props, saved) => {
+                    if (draft) return void (id = addLayer({ ...draft, ...props }, saved !== false));
+                    // Gone while the window was open (eg: removed from
+                    // the saved layers in another tab): kept, as this
+                    // browser's own
+                    if (!options.layers.some((other) => other.id === id)) {
+                        id = addLayer({ ...layer, ...props }, false);
+                        return showLayerMessage(`“${props.name}” was removed from the saved layers elsewhere, and is kept in this browser.`);
+                    }
+                    updateLayer(id, props);
+                    if (saved != null) saveLayer(id, saved);
+                },
+                // The one fact worth adding before a layer is removed
+                removeDetail:
+                    !fixed && !draft && isSaved(id) && writeAccess.canWrite
+                        ? "It's a saved layer: it will be removed from the server, for everyone."
+                        : null,
+                onRemove:
+                    fixed || draft
+                        ? null
+                        : () => {
+                              const index = rowIndex(layerKey(id));
+                              removed = true;
+                              removeLayer(id);
+                              rowRemoved(layer.name, index);
+                          },
+            });
+            modal.addEventListener("close", () => {
+                if (removed) return;
+                (
+                    nodes.layerList.querySelector(`[data-layer-control="edit-${id}"]`) ??
+                    nodes.addLayer
+                ).focus();
+            });
+        }
+
+        // Move the map to hold everything in the layers which are shown
+        let extentsRequest = 0;
+        async function zoomToExtents() {
+            const request = ++extentsRequest;
+            // Layers with the same filter hold the same activities
+            const lookups = new Set(
+                options.$layers.filter((layer) => layer.shown).map((layer) => layer.lookup),
+            );
+            const boxes = await Promise.all([...lookups].map(fetchBounds));
+            if (request !== extentsRequest) return;
+            // And the GPX files which are shown
+            const [west, south, east, north] = gpxOverlay.bounds() ?? [];
+            if (west !== undefined) boxes.push({ west, south, east, north });
+
+            // A flight across the world would otherwise take several seconds
+            if (fitBoxes(boxes, 800)) {
+                mapPlaced = true;
+                return;
+            }
+            nodes.zoomExtents.innerText = "Nothing to show";
+            setTimeout(() => (nodes.zoomExtents.innerText = "Zoom to visible layers"), 1500);
+        }
+        nodes.zoomExtents.addEventListener("click", () => zoomToExtents());
+
+        // The dialog waits on the server before it opens, so a second click
+        // in that time would open another. A layer for an activity type is
+        // added as it is. One with a filter still to be written starts in
+        // the window it's written in.
+        let addLayerOpening = false;
+        nodes.addLayer.addEventListener("click", async () => {
+            if (addLayerOpening) return;
+            addLayerOpening = true;
+            try {
+                await createAddLayerModal({
+                    onFilter: (filter, name) => openLayerEditor(null, { name, filter }),
+                    // The browser's own window for choosing files
+                    onGpx: () => gpxOverlay.browse(),
+                    full: ownLayerCount() >= MAX_LAYERS,
+                });
+            } finally {
+                addLayerOpening = false;
+            }
         });
 
         const inspector = globalThis.INSPECT_ENABLED
-            ? new ActivityInspector(map, options)
+            ? new ActivityInspector(map, options, {
+                onDone: () => heatmapPointer?.update(),
+                outlineColor: () =>
+                    (basemapTheme(options.$basemap) ?? currentTheme()) === "dark" ? "#b9c7ff" : "#26336b",
+                fit: (box) => fitBoxes([box], 500),
+                // The heatmap steps back, so that one activity can be seen
+                onChoose: (chosen) => {
+                    for (const { id } of options.$layers) {
+                        const layer = heatmapId({ id });
+                        if (!map.getLayer(layer)) continue;
+                        map.setPaintProperty(layer, "raster-opacity", chosen ? 0.35 : 1);
+                        map.setPaintProperty(layer, "raster-saturation", chosen ? -1 : 0);
+                    }
+                },
+            })
             : null;
 
-        nodes.tileUrl.addEventListener("click", async () => {
-            const url = window.location.origin + nodes.tileUrl.innerText;
-            if (navigator.share) {
-                await navigator.share({ url });
-            } else {
+        const imageExport = globalThis.RENDER_ENABLED
+            ? new ImageExport(
+                  // An image holds the layers which are shown, bottom one first
+                  () =>
+                      options.$layers
+                          .filter((layer) => layer.shown)
+                          .map((layer) => layer.queryString)
+                          .reverse(),
+                  // The panel is out of the way while an area is picked
+                  (picking) => {
+                      document.getElementById("map-overlay").classList.toggle("--away", picking);
+                      if (!picking) document.querySelector(".share > button").focus();
+                  },
+              )
+            : null;
+
+        const heatmapPointer = inspector
+            ? new HeatmapPointer(map, {
+                  // The addresses the map has for them. A source which was
+                  // just added has none yet.
+                  tileUrls: () =>
+                      options.$layers
+                          .filter((layer) => layer.shown)
+                          .map((layer) => map.getSource(heatmapId(layer))?.tiles?.[0])
+                          .filter(Boolean),
+                  busy: () => inspector.busy || imageExport?.cancel != null,
+              })
+            : null;
+
+        // A link to this part of the map. It names the place and nothing
+        // else: the layers, dates, and basemap are this browser's. Resolves
+        // to whether it was copied.
+        async function copyViewLink() {
+            const url = `${window.location.origin}${window.location.pathname}#map=${currentPosition()}`;
+            try {
+                // No clipboard access on plain http, other than localhost
                 await navigator.clipboard.writeText(url);
+                return true;
+            } catch {
+                // The browser refused, so show the link to copy
+                window.prompt("Link to this view", url);
+                return false;
             }
-
-            const original = nodes.tileUrl.innerText;
-            nodes.tileUrl.innerText = "Copied!";
-            setTimeout(() => (nodes.tileUrl.innerText = original), 1500);
-        });
-
-        let basemapModified = false;
-        nodes.basemapSelect.addEventListener("input", () => (basemapModified = true));
-
-        nodes.presetSelect.addEventListener("change", () => {
-            const option = nodes.presetSelect.selectedOptions[0];
-            options.color = option.value;
-            options.gradient = null;
-
-            const theme = option.parentElement.dataset.theme;
-            const current = nodes.basemapSelect.selectedOptions[0];
-            const currentGroup = current?.parentElement;
-            if (basemapModified || !currentGroup?.dataset.theme) return;
-            if (currentGroup.dataset.theme === theme) return;
-
-            const target = nodes.basemapSelect.querySelector(
-                `optgroup[data-theme="${theme}"]`,
-            );
-            const index = [...currentGroup.children].indexOf(current);
-            const replacement = target.children[index] ?? target.children[0];
-            nodes.basemapSelect.value = replacement.value;
-            options.basemap = replacement.value;
-        });
-
-        nodes.copyGradient.addEventListener("click", async () => {
-            await navigator.clipboard.writeText(options.$stops);
-            nodes.copyGradient.classList.add("--copied");
-            setTimeout(() => nodes.copyGradient.classList.remove("--copied"), 1500);
-        });
-
-        // Wire up form to reactive data stuff
-        document.querySelectorAll("#map-overlay [key]").forEach((el) => {
-            const key = el.getAttribute("key");
-            const handler = (ev) => (options[key] = el.value);
-            el.addEventListener(
-                "input",
-                el.hasAttribute("x-debounce") ? debounce(handler) : handler,
-            );
-            // Restore saved value into the form element
-            if (options[key] != null) el.value = options[key];
-        });
-
-        function updateMapTileSource() {
-            if (typeof map.getSource("hotpot") !== "undefined") {
-                map.removeLayer("hotpot");
-                map.removeSource("hotpot");
-            }
-
-            map.addSource("hotpot", {
-                type: "raster",
-                tiles: [options.$tileUrl],
-                tileSize: +options.size,
-                minzoom: 0,
-                maxzoom: 16,
-            }).addLayer({
-                id: "hotpot",
-                type: "raster",
-                source: "hotpot",
-            });
-
-            inspector?.addLayers();
         }
 
-        map.on("load", () => updateMapTileSource());
-        map.addControl(new maplibregl.NavigationControl());
+        // A layer's tile URL for another program. Those lay tiles out on a
+        // 256px grid, which `grid=256` asks the server for, and don't know
+        // `{ratio}`. `zoom` and `suffix` are the other program's own names
+        // for the zoom level and for a larger image on a dense screen.
+        // `emptyAsPng` is for the editors: neither takes the 204 that a tile
+        // with nothing in it gets as "nothing here". JOSM shows it as still
+        // loading, and iD as failed.
+        function externalTileUrl(layer, { zoom = "{z}", suffix = "", emptyAsPng = false } = {}) {
+            const query = ["grid=256", layer.queryString, emptyAsPng ? "empty=png" : ""]
+                .filter(Boolean)
+                .join("&");
+            return `${window.location.origin}/tile/${zoom}/{x}/{y}${suffix}?${query}`;
+        }
 
-        globalThis.UPLOADS_ENABLED &&
-            map.addControl(new UploadButton(), "top-right");
+        // The page's icon, for JOSM's list of imagery
+        const JOSM_ICON =
+            "data:image/svg+xml;base64," +
+            btoa(
+                `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='#18181b'/><path d='M2 12h1c3.5 0 1.5-8 5-8s1.5 8 5 8h1' fill='none' stroke='#fc4a1a' stroke-width='2'/></svg>`,
+            );
 
-        globalThis.RENDER_ENABLED &&
-            map.addControl(new ExportButton(options), "top-right");
+        // Hand a layer to JOSM, which listens on this computer when its
+        // remote control is on. Resolves to null, or to what went wrong.
+        //
+        // The layer is added, and JOSM's view is left where it is. JOSM
+        // can't be told a place and a zoom: only a box, which it fits to
+        // its own window, so its view would end up neither as it was nor
+        // as the map is here.
+        async function sendToJosm(layer) {
+            // JOSM takes everything after "&url=" as the URL, so it goes last
+            const tiles = externalTileUrl(layer, { zoom: "{zoom}", emptyAsPng: true });
+            const imagery =
+                encodeQueryString({
+                    title: `Induction: ${layer.name}`,
+                    description: "Activity heatmap from Induction",
+                    icon: JOSM_ICON,
+                    "attribution-text": "Induction",
+                    "attribution-url": "https://github.com/c0nsumer/induction",
+                    type: "tms",
+                    // One deeper than the page's own tiles: on the 256 px
+                    // grid a tile covers a quarter of the ground
+                    max_zoom: globalThis.MAX_ZOOM + 1,
+                }) + `&url=${encodeURIComponent(tiles)}`;
 
-        nodes.properties.addEventListener("click", () =>
-            createPropertyModal(globalThis.ACTIVITY_PROPERTIES),
-        );
-        nodes.help.addEventListener("click", () => createHelpModal());
-        nodes.settingsToggle.addEventListener("click", () => {
-            const open = nodes.settingsToggle.ariaExpanded !== "true";
-            nodes.settingsToggle.ariaExpanded = open;
-            nodes.settingsBody.inert = !open;
+            try {
+                const res = await fetch(`http://127.0.0.1:8111/imagery?${imagery}`);
+                if (!res.ok) return "JOSM refused the request.";
+            } catch {
+                return "JOSM didn't respond. Check that it's running with remote control enabled.";
+            }
+            return null;
+        }
+
+        // openstreetmap.org is an https page, so a browser only lets it load
+        // tiles from https or from this computer.
+        const idCanLoadTiles =
+            window.location.protocol === "https:" ||
+            ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
+        // The address which opens iD here, with a layer as its background.
+        // iD writes the tile URL into each changeset.
+        function idLink(layer) {
+            const { lng: lon, lat } = map.getCenter().wrap();
+            // iD counts zoom in 256px tiles, Maplibre in 512px tiles.
+            const position = [
+                Math.round(map.getZoom()) + 1,
+                lat.toFixed(5),
+                lon.toFixed(5),
+            ].join("/");
+            const tiles = externalTileUrl(layer, { suffix: "{r}", emptyAsPng: true });
+            return (
+                `https://www.openstreetmap.org/edit?editor=id#map=${position}` +
+                `&background=${encodeURIComponent(`custom:${tiles}`)}` +
+                `&source=${encodeURIComponent("Induction heatmap")}`
+            );
+        }
+
+        // The window which hands a layer to JOSM, iD, or anything else that
+        // takes a tile URL
+        function openUseLayer(id) {
+            const current = () => options.$layers.find((layer) => layer.id === id);
+            const layer = current();
+            if (!layer) return;
+
+            const modal = createUseLayerModal(layer.name, {
+                tileUrl: externalTileUrl(layer),
+                josm: () => sendToJosm(current() ?? layer),
+                idHref: () => idLink(current() ?? layer),
+                idWarning: idCanLoadTiles
+                    ? null
+                    : "iD may not be able to load tiles from this address. See Help.",
+            });
+            refocusLayer(modal, `use-${id}`);
+        }
+
+        // Saved basemaps are names for raster URLs, kept in this browser.
+        // One is written, changed, and removed in a window of its own.
+        const SAVED_PREFIX = "saved:";
+        const UNSAVED = "unsaved";
+        const savedBasemaps = new SavedBasemaps();
+        const rasterOption = nodes.basemapSelect.querySelector('option[value="raster"]');
+        nodes.editBasemap.innerHTML = PENCIL_ICON;
+        nodes.editBasemap.title = "Edit basemap";
+
+        // Name of the selected saved basemap, or null
+        let savedName =
+            options.basemap === "raster"
+                ? (savedBasemaps.findByUrl(options.rasterUrl)?.name ?? null)
+                : null;
+
+        // The saved basemaps are listed over the entry which starts a new
+        // one. A raster URL in use which was never given a name (eg: from
+        // a view stored by an older page) has an entry while it's in use.
+        function updateBasemapSelect() {
+            for (const option of [...nodes.basemapSelect.options]) {
+                if (option.value.startsWith(SAVED_PREFIX) || option.value === UNSAVED) option.remove();
+            }
+            const unnamed = options.$basemap === "raster" && savedName == null;
+            rasterOption.before(
+                ...savedBasemaps.items.map(({ name }) =>
+                    createElement.option({ value: SAVED_PREFIX + name }, name),
+                ),
+                ...(unnamed ? [createElement.option({ value: UNSAVED }, "Unnamed raster basemap")] : []),
+            );
+
+            nodes.basemapSelect.value =
+                options.$basemap !== "raster"
+                    ? options.$basemap
+                    : savedName != null
+                      ? SAVED_PREFIX + savedName
+                      : UNSAVED;
+            // Only a basemap of the user's own can be edited
+            nodes.editBasemap.hidden = options.$basemap !== "raster";
+            nodes.editBasemap.setAttribute("aria-label", `Edit ${savedName ?? "this basemap"}`);
+        }
+
+        // Another tab saved, renamed, or removed a basemap
+        function reloadSavedBasemaps() {
+            savedBasemaps.load();
+            if (savedName != null && !savedBasemaps.get(savedName)) savedName = null;
+        }
+
+        window.addEventListener("storage", (ev) => {
+            if (ev.key !== null && ev.key !== SavedBasemaps.STORAGE_KEY) return;
+            reloadSavedBasemaps();
+            updateBasemapSelect();
         });
+
+        // The window for a new basemap, or for the one in use
+        function openBasemapEditor(basemap, focusAfter) {
+            const replacing = basemap?.name || null;
+            let removed = false;
+            const modal = createBasemapEditor(basemap, {
+                validate: (draft) => {
+                    reloadSavedBasemaps();
+                    return savedBasemaps.validate(draft, replacing);
+                },
+                onSave: (draft) => {
+                    if (!savedBasemaps.save(draft, replacing)) return false;
+                    savedName = draft.name;
+                    options.rasterUrl = draft.url;
+                    options.basemap = "raster";
+                    updateBasemapSelect();
+                },
+                onRemove: replacing
+                    ? () => {
+                          removed = true;
+                          reloadSavedBasemaps();
+                          savedBasemaps.remove(replacing);
+                          savedName = null;
+                          // Back to the basemap the theme starts with
+                          options.rasterUrl = null;
+                          options.basemap = null;
+                          updateBasemapSelect();
+                          nodes.layerStatus.textContent = `${replacing} removed`;
+                          nodes.basemapSelect.focus();
+                      }
+                    : null,
+            });
+            modal.addEventListener("close", () => {
+                if (!removed) (focusAfter.hidden ? nodes.basemapSelect : focusAfter).focus();
+            });
+        }
+
+        nodes.basemapSelect.addEventListener("input", () => {
+            const value = nodes.basemapSelect.value;
+            // The entry for a new one isn't a basemap: the list goes back
+            // to the one in use, and the window opens
+            if (value === "raster") {
+                updateBasemapSelect();
+                return openBasemapEditor(null, nodes.basemapSelect);
+            }
+            if (value === UNSAVED) return;
+            const saved = value.startsWith(SAVED_PREFIX)
+                ? savedBasemaps.get(value.slice(SAVED_PREFIX.length))
+                : null;
+
+            savedName = saved?.name ?? null;
+            if (saved) options.rasterUrl = saved.url;
+            options.basemap = saved ? "raster" : value;
+            updateBasemapSelect();
+        });
+        nodes.editBasemap.addEventListener("click", () =>
+            openBasemapEditor(
+                savedBasemaps.get(savedName) ?? { name: "", url: options.rasterUrl ?? "" },
+                nodes.editBasemap,
+            ),
+        );
+
+        // Theme and the other preferences are this browser's, and are kept
+        // apart from the view
+        const settings = nodes.settingsForm.elements;
+        function showPreferences() {
+            settings.theme.value = themePreference;
+            settings.start.value = preferences.get("start");
+            settings.units.value = preferences.get("units");
+            for (const name of ["zoom", "rotate", "editors"]) {
+                settings[name].checked = preferences.get(name);
+            }
+        }
+
+        darkModeQuery.addEventListener("change", () => updateThemeDefaults());
+        nodes.settingsForm.addEventListener("input", ({ target }) => {
+            if (target.name === "theme") {
+                setThemePreference(target.value);
+                updateThemeDefaults();
+                return;
+            }
+            preferences.set(target.name, target.type === "checkbox" ? target.checked : target.value);
+            if (target.name === "zoom") applyZoomPreference();
+            if (target.name === "rotate") applyRotatePreference();
+            if (target.name === "units") inspector?.refreshList();
+            if (target.name === "editors") renderLayerList();
+        });
+        // Enter would otherwise send the form, which reloads the page
+        nodes.settingsForm.addEventListener("submit", (ev) => ev.preventDefault());
+        nodes.settingsButton.addEventListener("click", () => {
+            const modal = createModal("Settings", nodes.settingsForm);
+            modal.classList.add("--narrow");
+            // Not the first theme, which is where the browser puts it
+            [...settings.theme].find((choice) => choice.checked).focus();
+            modal.addEventListener("close", () => nodes.settingsHolder.append(nodes.settingsForm));
+        });
+
+        // Another tab changed the theme or a preference. The stored view
+        // isn't followed: each tab keeps the view it has.
+        window.addEventListener("storage", (ev) => {
+            if (ev.key === null || ev.key === "theme") {
+                loadThemePreference();
+                applyTheme();
+                settings.theme.value = themePreference;
+                updateThemeDefaults();
+            }
+            if (ev.key === null || ev.key === Preferences.STORAGE_KEY) {
+                preferences.load();
+                showPreferences();
+                applyZoomPreference();
+                applyRotatePreference();
+                inspector?.refreshList();
+                renderLayerList();
+            }
+        });
+
+        // Assigning re-derives $basemap and the layers' colors for the
+        // current theme
+        function updateThemeDefaults() {
+            options.basemap = options.basemap;
+            // A basemap with no theme of its own (a custom raster one)
+            // stays as it is, and the GPX colors still follow the page
+            gpxOverlay.setColors(gpxColors());
+        }
+
+        updateBasemapSelect();
+
+        // What each heatmap source on the map was last made from, by the
+        // id of its map layer
+        const heatmapSources = new Map();
+        const heatmapId = (layer) => `induction-${layer.id}`;
+
+        // Counts uploads that added activities. The heatmap and the
+        // activity count are fetched again after each.
+        let activitiesVersion = 0;
+        function activitiesAdded() {
+            activitiesVersion++;
+            forgetPropertyAnswers();
+            updateMapLayers();
+            updateActivityCount();
+            refreshDateLimits();
+        }
+
+        // Make the map's heatmap layers match `options.$layers`: one raster
+        // layer each, stacked as the list is. The server draws a tile at
+        // any zoom up to MAX_ZOOM, so the map never enlarges one.
+        function updateHeatmapLayers() {
+            const layers = options.$layers;
+            // After an upload the tile URLs get a parameter the server
+            // ignores, so the browser doesn't answer from its cache
+            const tileVersion = activitiesVersion ? `&v=${activitiesVersion}` : "";
+
+            const wanted = new Set(layers.map(heatmapId));
+            for (const id of [...heatmapSources.keys()]) {
+                if (wanted.has(id) && map.getSource(id)) continue;
+                if (map.getLayer(id)) map.removeLayer(id);
+                if (map.getSource(id)) map.removeSource(id);
+                heatmapSources.delete(id);
+            }
+
+            for (const layer of layers) {
+                const id = heatmapId(layer);
+                const made = `${activitiesVersion} ${layer.tileUrl}`;
+
+                if (map.getSource(id) && heatmapSources.get(id) !== made) {
+                    map.removeLayer(id);
+                    map.removeSource(id);
+                }
+                if (!map.getSource(id)) {
+                    map.addSource(id, {
+                        type: "raster",
+                        tiles: [layer.tileUrl + tileVersion],
+                        tileSize: 512,
+                        minzoom: 0,
+                        maxzoom: globalThis.MAX_ZOOM,
+                    }).addLayer({ id, type: "raster", source: id });
+                    heatmapSources.set(id, made);
+                }
+
+                map.setLayoutProperty(id, "visibility", layer.shown ? "visible" : "none");
+            }
+        }
+
+        // Stack the map's layers as the list has its rows: the basemap at
+        // the bottom, then the rows from the last one up (a GPX file's
+        // layers together), and over them what marks the activities which
+        // were clicked. A layer is moved only if it's out of place, as
+        // each move draws the map again.
+        function orderMapLayers() {
+            const order = map.getLayersOrder();
+            const wanted = layerRows()
+                .flatMap(({ layer, file }) => (layer ? [heatmapId(layer)] : gpxOverlay.layerIds(file.id).reverse()))
+                .filter((id) => order.includes(id));
+            let above = order.includes("selection-outline") ? "selection-outline" : undefined;
+            for (const id of wanted) {
+                const at = order.indexOf(id);
+                const want = above ? order.indexOf(above) - 1 : order.length - 1;
+                if (at !== want) {
+                    map.moveLayer(id, above);
+                    order.splice(at, 1);
+                    order.splice(above ? order.indexOf(above) : order.length, 0, id);
+                }
+                above = id;
+            }
+        }
+
+        function updateMapLayers() {
+            try {
+                updateHeatmapLayers();
+                if (inspector && !map.getSource("selection")) inspector.addLayers();
+                orderMapLayers();
+            } catch {
+                // The style is still loading and can't be changed yet.
+                // "styledata" calls this again when it's ready.
+            }
+        }
+
+        // Changing the basemap drops these layers along with the old style
+        map.on("styledata", () => updateMapLayers());
+
+        // With `visualizePitch` the compass tilts along with the map, and a
+        // click on it takes the tilt away as well as turning north up
+        map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
+
+        // Say so when the server can't be reached, or was started again.
+        // Tiles which fail look like a place with no activities, and a
+        // page from before a restart has the settings of the old server.
+        server = watchServer({
+            status: document.getElementById("server-status"),
+            // What failed while it was away is asked for again
+            onBack: activitiesAdded,
+            // Activities added some other way than by this page (eg:
+            // `induction import`, another tab) are drawn too
+            onChange: activitiesAdded,
+            // A tile of ours which didn't arrive is a reason to look
+            suspect: (look) =>
+                map.on("error", (ev) => {
+                    if (ev.sourceId && heatmapSources.has(ev.sourceId)) look();
+                }),
+        });
+
+        // Uploads are writes: not offered where the server takes none
+        globalThis.UPLOADS_ENABLED &&
+            writeAccess.mode !== "off" &&
+            map.addControl(
+                new UploadButton(() => {
+                    activitiesAdded();
+                    // Drawn already: not a change to draw again for
+                    server?.expectChange();
+                }),
+                "top-right",
+            );
+        try {
+            // What an older version of the page kept the upload token in
+            window.localStorage.removeItem("api-token");
+        } catch (_err) {}
+
+        // Unlocking is for a server which wants a passphrase. It lasts
+        // until the tab is closed, or until it's locked again here.
+        function showWriteAccess() {
+            const { mode, unlocked } = writeAccess;
+            // A closed lock while locked and an open one while not: the
+            // two differ in shape, and the button's name says which
+            const words = unlocked ? "Lock" : "Unlock to save layers and add activities";
+            nodes.unlockButton.hidden = mode !== "passphrase";
+            nodes.unlockButton.innerHTML = unlocked ? UNLOCK_ICON : LOCK_ICON;
+            nodes.unlockButton.title = words;
+            nodes.unlockButton.setAttribute("aria-label", words);
+            renderLayerList();
+            showLayerMessage();
+        }
+        nodes.unlockButton.addEventListener("click", () => {
+            if (writeAccess.unlocked) return writeAccess.lock();
+            const modal = createUnlockModal();
+            modal.addEventListener("close", () => nodes.unlockButton.focus());
+        });
+        let wasUnlocked = writeAccess.unlocked;
+        writeAccess.listeners.add(() => {
+            showWriteAccess();
+            if (writeAccess.unlocked !== wasUnlocked) {
+                wasUnlocked = writeAccess.unlocked;
+                nodes.layerStatus.textContent = wasUnlocked ? "Unlocked" : "Locked";
+            }
+            // What is here to be saved, and what has been saved since
+            if (writeAccess.canWrite) refreshSavedLayers();
+        });
+        showWriteAccess();
+        layersAsked = Date.now();
+        refreshSavedLayers();
+        checkLayerFilters();
+
+        nodes.settingsButton.before(
+            new ShareButton(map, { copyLink: copyViewLink, imageExport }).element,
+        );
+
+        // The files are in the layer list. This holds what is said about
+        // the ones which couldn't be shown. Bottom right, over the
+        // attribution: the open panel reaches the bottom left
+        // corner on a short window.
+        map.addControl(new GpxList(gpxOverlay), "bottom-right");
+        // A file dropped on the page by accident doesn't replace it
+        GpxOverlay.refuseDrops();
+        showPreferences();
+
+        nodes.help.addEventListener("click", () => createHelpModal());
+        nodes.panelToggle.addEventListener("click", () => {
+            const open = nodes.panelToggle.ariaExpanded !== "true";
+            setPanelOpen(open);
+            preferences.set("panel", open ? "open" : "closed");
+        });
+
+        // Ask for what the layer editor lists once the page has settled,
+        // so that it's there when the editor is opened
+        setTimeout(() => fetchPropertySummary(), 1500);
     </script>
 </body>
-
-</html>

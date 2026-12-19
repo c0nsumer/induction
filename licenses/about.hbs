@@ -1,0 +1,25 @@
+Licenses of the Rust libraries in Induction
+===========================================
+
+Induction itself is under the GNU General Public License, version 3 or later
+(see COPYING). These are the licenses of the libraries compiled into it.
+
+The Rust standard library is in it too (https://github.com/rust-lang/rust,
+MIT OR Apache-2.0), and so is SQLite (https://sqlite.org/), which is in the
+public domain. The licenses of the web UI's libraries and fonts are beside
+them in src/vendor/, and linked from Help -> About.
+
+Written by scripts/licenses.py. Don't edit it.
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

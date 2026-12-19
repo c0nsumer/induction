@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use hotpot::db::{ActivityFilter, Config, Database};
-use hotpot::filter::PropertyFilter;
-use hotpot::raster::{PINKISH, rasterize_tile, render_view};
-use hotpot::tile::{BBox, Tile, WebMercator, WebMercatorViewport};
+use induction::db::{ActivityFilter, Config, Database};
+use induction::filter::PropertyFilter;
+use induction::raster::{PINKISH, rasterize_tile, render_view};
+use induction::tile::{BBox, Tile, WebMercator, WebMercatorViewport};
 use rusqlite::Row;
 use time::Date;
 
@@ -20,7 +20,7 @@ struct TileSamples {
 
 fn bench_db() -> (Database, Config, TileSamples) {
     let path = PathBuf::from(
-        std::env::var("HOTPOT_BENCH_DB").unwrap_or_else(|_| "hotpot.sqlite3".to_string()),
+        std::env::var("INDUCTION_BENCH_DB").unwrap_or_else(|_| "induction.sqlite3".to_string()),
     );
 
     let db = Database::open(&path).expect("open benchmark database");

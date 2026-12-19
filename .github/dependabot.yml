@@ -1,0 +1,13 @@
+# Proposes newer digests for the pinned base images in the Dockerfile, and
+# newer commits for the pinned actions in the workflows. Once a month, as
+# pull requests.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

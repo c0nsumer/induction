@@ -1,7 +1,18 @@
-target/
+# Build output
+/target/
+
+# Databases, and SQLite's files beside them
 *.sqlite3*
 *.db
 *.db-shm
 *.db-wal
-.idea/
-.venv/
+
+# Exported heatmaps
+*.pmtiles
+
+# Local notes and tools
+/.claude/
+/CLAUDE.md
+/PLAN.md
+/temp/
+.DS_Store

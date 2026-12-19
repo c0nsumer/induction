@@ -1,0 +1,47 @@
+<!doctype html>
+<!--
+  Written by `induction export --viewer`. This page is part of a viewer for
+  an induction heatmap. Induction is free software under the
+  GNU General Public License, version 3 or later.
+  Source: https://github.com/c0nsumer/induction
+-->
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- What the page may load: the files beside it and the basemap.
+         Nothing else. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data: blob:; connect-src 'self' https://tiles.openfreemap.org https://*.cartocdn.com; worker-src blob:; child-src blob:; base-uri 'none'; form-action 'none'" />
+
+    <!-- The heatmap archive, which is in the same directory as this page -->
+    <meta name="induction-archive" content="$ARCHIVE$" />
+
+    <title>Heatmap</title>
+    <!-- Inline, so the browser doesn't ask the web server for /favicon.ico -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2318181b'/%3E%3Cpath d='M2 12h1c3.5 0 1.5-8 5-8s1.5 8 5 8h1' fill='none' stroke='%23fc4a1a' stroke-width='2'/%3E%3C/svg%3E" />
+
+    <!-- Libraries and fonts, from src/vendor/ (see scripts/vendor.py) -->
+    <link rel="stylesheet" href="vendor/maplibre-gl-4.3.2/maplibre-gl.css" />
+    <link rel="stylesheet" href="vendor/noto-sans-5.3.1/wght.css" />
+    <link rel="stylesheet" href="viewer.css" />
+
+    <script defer src="vendor/maplibre-gl-4.3.2/maplibre-gl.js"></script>
+    <script defer src="vendor/pmtiles-4.4.0/pmtiles.js"></script>
+    <script defer src="basemap.js"></script>
+    <script defer src="viewer.js"></script>
+</head>
+
+<body>
+    <div id="map"></div>
+
+    <div id="problem" role="alert" hidden></div>
+    <div id="status" role="status" hidden></div>
+
+    <noscript>
+        <div id="no-script">This map needs JavaScript.</div>
+    </noscript>
+</body>
+
+</html>

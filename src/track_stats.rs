@@ -45,8 +45,8 @@ impl TrackStats {
             min_elevation: elevation.map(|t| t.min_val),
             max_elevation: elevation.map(|t| t.max_val),
             average_speed: speed_time
-                .zip(distance)
-                .map(|(t, dist)| (dist / t.moving_time as f64) * METERS_PER_SEC_TO_KMH),
+                .filter(|t| t.moving_time > 0)
+                .map(|t| t.moving_distance / t.moving_time as f64 * METERS_PER_SEC_TO_KMH),
             max_speed: speed_time.map(|t| t.max_speed),
         }
     }
@@ -73,6 +73,13 @@ impl TrackStats {
             }
         }
     }
+}
+
+/// Timestamps of the first and last points which have one.
+pub fn time_range(points: &[TrackPoint]) -> Option<(i64, i64)> {
+    let first = points.iter().find_map(|p| p.timestamp)?;
+    let last = points.iter().rev().find_map(|p| p.timestamp)?;
+    Some((first, last))
 }
 
 /// Minimum elevation change (in meters) to count as real gain/loss.
@@ -104,6 +111,9 @@ fn compute_distance(points: &[TrackPoint]) -> Option<f64> {
 struct TimeSpeedStats {
     max_speed: f64,
     moving_time: i64,
+    /// Meters covered during `moving_time`. The whole distance is more, as it
+    /// has the parts between points too far apart in time to count as moving.
+    moving_distance: f64,
     elapsed_time: i64,
 }
 
@@ -119,6 +129,7 @@ impl TimeSpeedStats {
         let elapsed_time = last - first;
         let mut max_speed: f64 = 0.0;
         let mut moving_time: i64 = 0;
+        let mut moving_distance: f64 = 0.0;
 
         for w in points.windows(2) {
             let (Some(start_time), Some(end_time)) = (w[0].timestamp, w[1].timestamp) else {
@@ -138,11 +149,13 @@ impl TimeSpeedStats {
             let speed = dist_diff / time_diff as f64 * METERS_PER_SEC_TO_KMH;
             max_speed = max_speed.max(speed);
             moving_time += time_diff;
+            moving_distance += dist_diff;
         }
 
         Some(TimeSpeedStats {
             max_speed,
             moving_time,
+            moving_distance,
             elapsed_time,
         })
     }
@@ -158,7 +171,12 @@ struct ElevationStats {
 
 impl ElevationStats {
     fn from_points(points: &[TrackPoint]) -> Option<Self> {
-        let elevations: Vec<f64> = points.iter().filter_map(|p| p.elevation).collect();
+        // "NaN" and "inf" are numbers to a parser, but no elevation.
+        let elevations: Vec<f64> = points
+            .iter()
+            .filter_map(|p| p.elevation)
+            .filter(|elevation| elevation.is_finite())
+            .collect();
         if elevations.len() < 2 {
             return None;
         }
@@ -198,12 +216,12 @@ mod tests {
 
     fn trackpoint(
         lat: f64,
-        lng: f64,
+        lon: f64,
         elevation: Option<f64>,
         timestamp: Option<i64>,
     ) -> TrackPoint {
         TrackPoint {
-            point: Point::new(lng, lat),
+            point: Point::new(lon, lat),
             elevation,
             timestamp,
         }
@@ -253,6 +271,46 @@ mod tests {
         assert_eq!(stats.elevation_loss.unwrap(), 5.0);
         assert_eq!(stats.min_elevation.unwrap(), 50.0);
         assert_eq!(stats.max_elevation.unwrap(), 55.0);
+    }
+
+    #[test]
+    fn test_elevations_which_are_not_numbers_are_left_out() {
+        for odd in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let points = [odd, 50.0, 60.0, odd, 55.0, odd]
+                .map(|elevation| trackpoint(0.0, 0.0, Some(elevation), None));
+            let stats = TrackStats::from_points(&points);
+            assert_eq!(stats.elevation_gain, Some(10.0));
+            assert_eq!(stats.elevation_loss, Some(5.0));
+            assert_eq!(stats.min_elevation, Some(50.0));
+            assert_eq!(stats.max_elevation, Some(60.0));
+        }
+    }
+
+    #[test]
+    fn test_average_speed_with_points_far_apart_in_time() {
+        // About 100 m every two minutes, which is too long to count as
+        // moving, then about 25 m in 5 s.
+        let mut points: Vec<_> = (0..100)
+            .map(|i| {
+                trackpoint(
+                    52.0 + f64::from(i) * 0.0009,
+                    13.0,
+                    None,
+                    Some(i64::from(i) * 120),
+                )
+            })
+            .collect();
+        let last = points[99].point.y();
+        let stats = TrackStats::from_points(&points);
+        assert_eq!(stats.moving_time, Some(0));
+        assert_eq!(stats.average_speed, None);
+
+        points.push(trackpoint(last + 0.000225, 13.0, None, Some(99 * 120 + 5)));
+        let stats = TrackStats::from_points(&points);
+        assert_eq!(stats.moving_time, Some(5));
+        let avg = stats.average_speed.unwrap();
+        assert!((avg - 18.0).abs() < 0.5, "average_speed was {avg}");
+        assert!(stats.total_distance.unwrap() > 9.5);
     }
 
     #[test]

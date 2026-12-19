@@ -1,27 +1,27 @@
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufReader, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
 
 use anyhow::{Context, Result, anyhow};
 use csv::StringRecord;
 use fitparser::de::{DecodeOption, FitObject, FitStreamProcessor};
 use fitparser::profile::MesgNum;
 use flate2::read::GzDecoder;
-use geo::{Distance, Euclidean, MapCoords, Simplify};
+use geo::{Distance, Euclidean, MapCoords};
 use geo_types::{LineString, MultiLineString, Point};
-use rayon::iter::{ParallelBridge, ParallelIterator};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use time::{OffsetDateTime, UtcOffset};
-use walkdir::WalkDir;
 
+use crate::activity_type;
 use crate::db;
-use crate::db::{Config, Database, encode_line};
-use crate::tile::{BBox, LngLat, Tile, WebMercator};
-use crate::track_stats::{TrackPoint, TrackStats};
+use crate::db::encode_line;
+use crate::dedup::{self, MatchKind, Signature};
+use crate::file::gpx::GpxTracks;
+use crate::file::tcx::TcxActivities;
+use crate::tile::{BBox, LonLat, Tile, WebMercator};
+use crate::track_stats::{TrackPoint, TrackStats, time_range};
 
 struct TileClipper {
     zoom: u8,
@@ -111,6 +111,10 @@ pub struct RawActivity {
     pub start_time: Option<OffsetDateTime>,
     pub tracks: MultiLineString,
     pub properties: HashMap<String, serde_json::Value>,
+    /// When the first and last points were recorded (Unix seconds), for
+    /// sources which say. Unlike `start_time`, which can come from a file's
+    /// header or an API, this is always from the points themselves.
+    pub point_times: Option<(i64, i64)>,
 }
 
 /// How far apart two points can be (meters) before we consider them to be a
@@ -132,43 +136,50 @@ impl RawActivity {
             .map(|z| TileClipper::new(*z, *tile_extent as i32))
             .collect();
 
-        for line in self.tracks.iter() {
-            let points: Vec<_> = line
-                .points()
-                .map(LngLat::from)
-                .filter_map(|pt| pt.xy())
-                .collect();
+        let lines: Vec<Vec<_>> = self
+            .tracks
+            .iter()
+            .map(|line| {
+                line.points()
+                    .map(LonLat::from)
+                    .filter_map(|pt| pt.xy())
+                    .collect()
+            })
+            .filter(|points: &Vec<_>| points.len() >= 2)
+            .collect();
 
-            if points.len() < 2 {
+        // Find the points which are >= trim_dist away from the start and end
+        // of the whole activity, as (line, point). A pause or a lap starts a
+        // new line, and isn't an end.
+        let ends = lines.first().zip(lines.last()).and_then(|(first, last)| {
+            let (first, last) = (&first[0], &last[last.len() - 1]);
+            // The scale depends on the latitude, which each end has its own of.
+            let trim_start = *trim_dist * first.meter_scale();
+            let trim_end = *trim_dist * last.meter_scale();
+
+            let start = lines.iter().enumerate().find_map(|(n, line)| {
+                line.iter()
+                    .position(|pt| Euclidean.distance(pt.0, first.0) >= trim_start)
+                    .map(|i| (n, i))
+            });
+            let end = lines.iter().enumerate().rev().find_map(|(n, line)| {
+                line.iter()
+                    .rposition(|pt| Euclidean.distance(pt.0, last.0) >= trim_end)
+                    .map(|i| (n, i))
+            });
+            start.zip(end)
+        });
+
+        for (n, points) in lines.iter().enumerate() {
+            let Some((start, end)) = ends else { break };
+            if n < start.0 || n > end.0 {
                 continue;
             }
+            let i = if n == start.0 { start.1 } else { 0 };
+            let j = if n == end.0 { end.1 } else { points.len() - 1 };
+            let max_point_distance = MAX_POINT_DISTANCE * points[0].meter_scale();
 
-            let first = &points[0].0;
-            let last = &points[points.len() - 1].0;
-
-            let scale = points[0].meter_scale();
-            let trim_dist = *trim_dist * scale;
-            let max_point_distance = MAX_POINT_DISTANCE * scale;
-
-            // Find points which are >= trim_dist away from start/end
-            let start_idx = points
-                .iter()
-                .enumerate()
-                .find(|(_, pt)| Euclidean.distance(pt.0, *first) >= trim_dist)
-                .map(|(i, _)| i);
-
-            let end_idx = points
-                .iter()
-                .rev()
-                .enumerate()
-                .find(|(_, pt)| Euclidean.distance(pt.0, *last) >= trim_dist)
-                .map(|(i, _)| points.len() - 1 - i);
-
-            if let Some((i, j)) = start_idx.zip(end_idx) {
-                if i >= j {
-                    continue;
-                }
-
+            if i < j {
                 let mut pairs = points[i..=j].windows(2);
                 while let Some(&[p0, p1]) = pairs.next() {
                     // Skip over large jumps
@@ -196,47 +207,259 @@ impl RawActivity {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum MediaType {
     Gpx,
     Fit,
     Tcx,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum Compression {
     None,
     Gzip,
 }
 
-pub fn read<R>(rdr: R, kind: MediaType, comp: Compression) -> Result<Option<RawActivity>>
-where
-    R: Read + 'static,
-{
-    let mut reader: BufReader<Box<dyn Read>> = BufReader::new(match comp {
-        Compression::None => Box::new(rdr),
-        Compression::Gzip => Box::new(GzDecoder::new(rdr)),
-    });
+/// Largest activity file we'll read, measured after decompression. Real
+/// activity files are a few MB at most, while a few KB of gzip can expand to
+/// gigabytes.
+///
+/// An uncompressed GPX file is exempt. It's parsed as a stream, one track at
+/// a time, so its size on disk doesn't decide how much memory it needs, and a
+/// multi-track export can legitimately run to gigabytes.
+pub const MAX_ACTIVITY_BYTES: u64 = 64 * 1024 * 1024;
 
-    match kind {
-        MediaType::Gpx => parse_gpx(&mut reader),
-        MediaType::Fit => parse_fit(&mut reader),
-        MediaType::Tcx => parse_tcx(&mut reader),
+/// Fails with an error, rather than reporting EOF, once more than `remaining`
+/// bytes have been read. A silent EOF would import a truncated activity.
+struct LimitedReader<R> {
+    inner: R,
+    remaining: u64,
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.remaining = self
+            .remaining
+            .checked_sub(n as u64)
+            .ok_or_else(|| std::io::Error::other("activity file too large"))?;
+        Ok(n)
     }
 }
 
-pub fn read_file(p: &Path) -> Result<Option<RawActivity>> {
-    let Some(file_name) = p.file_name().and_then(|f| f.to_str()) else {
-        return Err(anyhow!("no file name"));
+/// The activities in one file, in file order. Each item is one activity:
+/// `Ok(None)` is an activity to skip (no track data, virtual), and `Err` is
+/// one which couldn't be read.
+///
+/// A FIT file yields exactly one item. A GPX file yields one item per `<trk>`,
+/// and a TCX file one per `<Activity>`, read lazily so that a huge file is
+/// never held in memory at once.
+pub type Activities = Box<dyn Iterator<Item = Result<Option<RawActivity>>> + Send>;
+
+/// The `activities.file` key for the activity at `index` (zero-based) within
+/// the file identified by `file_key`.
+///
+/// The first activity uses the file's key as-is, so files with a single
+/// activity (nearly all of them) are keyed exactly as they were before
+/// multi-track GPX files were supported. Each later activity appends `#` and
+/// its one-based position in the file: the second `<trk>` of
+/// `/data/all.gpx` is `/data/all.gpx#2`, the third `/data/all.gpx#3`, etc.
+/// Positions count every `<trk>`, including skipped and unreadable ones, so a
+/// key doesn't shift when an earlier track is fixed.
+pub fn track_key(file_key: &str, index: usize) -> String {
+    match index {
+        0 => file_key.to_owned(),
+        n => format!("{file_key}#{}", n + 1),
+    }
+}
+
+/// The key to store an uploaded file named `file_name` under.
+///
+/// That's `upload:<name>`, unless another file was uploaded with that name
+/// (`Morning_Ride.gpx` is a common one). Then it's `upload:<name> (2)`, and so
+/// on. It's the same file, and replaces what is stored, if any of its
+/// activities starts when one of the stored ones does. Without a start time,
+/// the points have to be the same.
+///
+/// `activities` are those in the file. Nothing else may store an upload
+/// between this and storing them.
+pub fn upload_key<'a>(
+    conn: &rusqlite::Connection,
+    file_name: &str,
+    activities: impl Iterator<Item = &'a UploadIdentity>,
+) -> Result<String> {
+    let base = format!("upload:{file_name}");
+    let activities: HashSet<_> = activities.collect();
+
+    // Each number in use, and whether it's this file
+    let mut used: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT substr(file, length(?1) + 1), start_time, content_hash FROM activities \
+         WHERE substr(file, 1, length(?1)) = ?1",
+    )?;
+    let mut rows = stmt.query([&base])?;
+    while let Some(row) = rows.next()? {
+        let rest: String = row.get(0)?;
+        // "", "#2", " (2)", or " (2)#2"
+        let number = match rest.split('#').next() {
+            Some("") => Some(1),
+            Some(number) => number
+                .strip_prefix(" (")
+                .and_then(|n| n.strip_suffix(')'))
+                .and_then(|n| n.parse().ok()),
+            None => None,
+        };
+        let Some(number) = number else { continue };
+        let stored = UploadIdentity::new(row.get(1)?, row.get(2)?);
+        *used.entry(number).or_default() |= activities.contains(&stored);
+    }
+
+    let same = used.iter().find(|(_, same)| **same).map(|(n, _)| *n);
+    let number = same.unwrap_or_else(|| {
+        (1..)
+            .find(|n| !used.contains_key(n))
+            .expect("there is always another number")
+    });
+    Ok(match number {
+        1 => base,
+        n => format!("{base} ({n})"),
+    })
+}
+
+/// A cell of a `--join` CSV: a number, `true`, or `false` is stored as such,
+/// and anything else is text as it's written. That includes `null` and what
+/// looks like a JSON list, which a filter couldn't match otherwise.
+fn csv_value(cell: String) -> serde_json::Value {
+    match serde_json::Value::from_str(&cell) {
+        Ok(value) if value.is_number() || value.is_boolean() => value,
+        _ => serde_json::Value::String(cell),
+    }
+}
+
+/// What tells whether two uploads with the same name are the same activity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum UploadIdentity {
+    Start(OffsetDateTime),
+    /// With no start time: the hash of its points, if it has any to speak of.
+    Points(Option<String>),
+}
+
+impl UploadIdentity {
+    fn new(start_time: Option<OffsetDateTime>, content_hash: Option<String>) -> Self {
+        match start_time {
+            Some(time) => Self::Start(time),
+            None => Self::Points(content_hash),
+        }
+    }
+
+    pub fn of(activity: &RawActivity) -> Self {
+        Self::new(
+            utc_start_time(activity.start_time),
+            dedup::content_hash(&activity.tracks),
+        )
+    }
+}
+
+/// Choices made for one run of `induction import`.
+#[derive(Debug, Default, Clone)]
+pub struct ImportOptions {
+    /// Skip virtual and indoor activities, rather than importing them
+    /// tagged with the property `virtual: true`.
+    pub skip_virtual: bool,
+    /// Activity type to give every activity imported in this run.
+    pub activity_type: Option<String>,
+    /// Remove the activities which were imported from files under the
+    /// import path that no longer exist.
+    pub prune: bool,
+    /// Show how far the import is on stderr while it runs.
+    pub progress: bool,
+}
+
+/// Read every activity in a file. See [`Activities`].
+///
+/// If `keep_virtual` is set, virtual activities are yielded with the
+/// property `virtual: true`. If not, they're skipped.
+pub fn read_all<R>(rdr: R, kind: MediaType, comp: Compression, keep_virtual: bool) -> Activities
+where
+    R: Read + Send + 'static,
+{
+    read_all_limited(rdr, kind, comp, keep_virtual, MAX_ACTIVITY_BYTES)
+}
+
+fn read_all_limited<R>(
+    rdr: R,
+    kind: MediaType,
+    comp: Compression,
+    keep_virtual: bool,
+    max_bytes: u64,
+) -> Activities
+where
+    R: Read + Send + 'static,
+{
+    let max_bytes = match (&kind, &comp) {
+        (MediaType::Gpx, Compression::None) => u64::MAX,
+        _ => max_bytes,
     };
 
-    let Some((media_type, comp)) = get_file_type(file_name) else {
-        // Just skip over unsupported file types.
-        return Ok(None);
+    let decompressed: Box<dyn Read + Send> = match comp {
+        Compression::None => Box::new(rdr),
+        Compression::Gzip => Box::new(GzDecoder::new(rdr)),
     };
 
-    let file = File::open(p)?;
-    read(file, media_type, comp)
+    let mut reader = BufReader::new(LimitedReader {
+        inner: decompressed,
+        remaining: max_bytes,
+    });
+
+    match kind {
+        MediaType::Gpx => Box::new(GpxTracks::new(reader).keep_virtual(keep_virtual)),
+        MediaType::Fit => Box::new(std::iter::once_with(move || {
+            parse_fit(&mut reader, keep_virtual)
+        })),
+        MediaType::Tcx => Box::new(TcxActivities::new(reader, keep_virtual)),
+    }
+}
+
+/// Read the first activity in a file, for sources where a file is known to be
+/// a single activity. Virtual activities are kept, with `virtual: true`.
+pub fn read<R>(rdr: R, kind: MediaType, comp: Compression) -> Result<Option<RawActivity>>
+where
+    R: Read + Send + 'static,
+{
+    read_all(rdr, kind, comp, true).next().unwrap_or(Ok(None))
+}
+
+#[cfg(test)]
+fn read_limited<R>(
+    rdr: R,
+    kind: MediaType,
+    comp: Compression,
+    max_bytes: u64,
+) -> Result<Option<RawActivity>>
+where
+    R: Read + Send + 'static,
+{
+    read_all_limited(rdr, kind, comp, true, max_bytes)
+        .next()
+        .unwrap_or(Ok(None))
+}
+
+/// Whether a property of this name holds a coordinate, as a source gives it
+/// (`start_position_lat`, `nec_long`, `start_latlng`, `startLatitude`).
+fn is_coordinate(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ["latitude", "longitude", "latlng"]
+        .iter()
+        .any(|word| key.contains(word))
+        || matches!(key.rsplit('_').next(), Some("lat" | "long" | "lng" | "lon"))
+}
+
+/// Leave out the properties which say where an activity was (its start, its
+/// end, or its bounds). Masks and trimming only cover tracks, so these would
+/// give away what those hide. For what a file or an API says: the columns of a
+/// `--join` CSV are the user's own choice.
+pub(crate) fn drop_coordinates(properties: &mut HashMap<String, serde_json::Value>) {
+    properties.retain(|key, _| !is_coordinate(key));
 }
 
 // Not an exhaustive list, but the most obvious of the FIT "sub_sports" which it
@@ -248,7 +471,7 @@ const FIT_VIRTUAL_SPORTS: [&str; 4] = [
     "indoor_running",
 ];
 
-fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
+fn parse_fit<R: Read>(reader: &mut R, keep_virtual: bool) -> Result<Option<RawActivity>> {
     const SCALE_FACTOR: f64 = (1u64 << 32) as f64 / 360.0;
 
     let mut fit_stream = FitStreamProcessor::new();
@@ -262,9 +485,13 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
     let mut properties = HashMap::new();
     let mut start_time = None;
     let mut track_points = vec![];
+    let mut seen_header = false;
 
     while !input.is_empty() {
-        let (rest, obj) = fit_stream.deserialize_next(input)?;
+        // fitparser indexes past the end of the input when a header says it
+        // is longer than what is left of the file, which panics.
+        let (rest, obj) = catch_unwind(AssertUnwindSafe(|| fit_stream.deserialize_next(input)))
+            .map_err(|_| anyhow!("FIT decoder panicked on malformed file"))??;
         input = rest;
 
         let msg = match obj {
@@ -276,10 +503,17 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
                 continue;
             }
 
-            FitObject::Header(_) | FitObject::DefinitionMessage(_) => continue,
+            FitObject::Header(_) => {
+                seen_header = true;
+                continue;
+            }
+            FitObject::DefinitionMessage(_) => continue,
         };
 
-        let data = fit_stream.decode_message(msg)?;
+        // fitparser panics (in chrono) on a timestamp field holding a value far
+        // outside the representable date range, so contain that here.
+        let data = catch_unwind(AssertUnwindSafe(|| fit_stream.decode_message(msg)))
+            .map_err(|_| anyhow!("FIT decoder panicked on malformed message"))??;
         match data.kind() {
             // There's one FileId block per file and one or more sessions.
             // Currently not really supporting the concept of multi-session
@@ -292,8 +526,16 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
                             if let fitparser::Value::String(ty) = f.value()
                                 && FIT_VIRTUAL_SPORTS.contains(&ty.as_str())
                             {
-                                return Ok(None);
+                                if !keep_virtual {
+                                    return Ok(None);
+                                }
+                                properties.insert(activity_type::VIRTUAL.to_owned(), true.into());
                             }
+
+                            // Together with `sport`, this is what the
+                            // activity type is worked out from.
+                            properties
+                                .insert("sub_sport".to_owned(), serde_json::to_value(f.value())?);
                         }
 
                         "start_time" => {
@@ -317,14 +559,14 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
             }
             MesgNum::Record => {
                 let mut lat: Option<i64> = None;
-                let mut lng: Option<i64> = None;
+                let mut lon: Option<i64> = None;
                 let mut elevation: Option<f64> = None;
                 let mut timestamp: Option<i64> = None;
 
                 for f in data.into_vec().into_iter() {
                     match f.name() {
                         "position_lat" => lat = f.value().try_into().ok(),
-                        "position_long" => lng = f.value().try_into().ok(),
+                        "position_long" => lon = f.value().try_into().ok(),
                         // Prefer enhanced_altitude over altitude
                         "altitude" if elevation.is_none() => {
                             elevation = f.into_value().try_into().ok()
@@ -340,8 +582,8 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
                     }
                 }
 
-                if let (Some(lat), Some(lng)) = (lat, lng) {
-                    let pt = Point::new(lng as f64, lat as f64) / SCALE_FACTOR;
+                if let (Some(lat), Some(lon)) = (lat, lon) {
+                    let pt = Point::new(lon as f64, lat as f64) / SCALE_FACTOR;
                     track_points.push(TrackPoint {
                         point: pt,
                         elevation,
@@ -353,148 +595,33 @@ fn parse_fit<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
         }
     }
 
+    // An empty file is what a copy which was cut short leaves. That's not
+    // a FIT file with no positions in it, and mustn't pass for one.
+    if !seen_header {
+        anyhow::bail!("not a FIT file: it has no FIT header");
+    }
+
     if track_points.is_empty() {
         return Ok(None);
     }
 
+    drop_coordinates(&mut properties);
+
     let stats = TrackStats::from_points(&track_points);
     stats.merge_into(&mut properties);
+
+    let start_time = start_time
+        .map(OffsetDateTime::from_unix_timestamp)
+        .transpose()
+        .context("FIT start time out of range")?;
 
     let line: Vec<_> = track_points.iter().map(|pt| pt.point).collect();
     Ok(Some(RawActivity {
         properties,
         title: None,
-        start_time: start_time.map(|ts| OffsetDateTime::from_unix_timestamp(ts).unwrap()),
+        start_time,
         tracks: MultiLineString::from(line),
-    }))
-}
-
-fn parse_gpx<R: Read>(reader: &mut R) -> Result<Option<RawActivity>> {
-    let gpx = gpx::read(reader)?;
-
-    // Just take the first track (generally the only one).
-    let Some(track) = gpx.tracks.first() else {
-        return Ok(None);
-    };
-
-    let mut properties = HashMap::new();
-
-    if let Some(ref ty) = track.type_ {
-        // Skip virtual activities. <type> is free form, so this won't be exhaustive.
-        if ty.starts_with("Virtual") {
-            return Ok(None);
-        }
-
-        properties.insert(
-            "activity_type".to_owned(),
-            serde_json::Value::String(ty.to_owned()),
-        );
-    }
-
-    let start_time = gpx.metadata.and_then(|m| m.time).map(OffsetDateTime::from);
-
-    let mut track_points = vec![];
-    let mut lines = vec![];
-
-    for segment in &track.segments {
-        let mut line = vec![];
-        for pt in &segment.points {
-            let point = pt.point();
-            line.push(point);
-            track_points.push(TrackPoint {
-                point,
-                elevation: pt.elevation,
-                timestamp: pt
-                    .time
-                    .map(OffsetDateTime::from)
-                    .map(OffsetDateTime::unix_timestamp),
-            });
-        }
-
-        if !line.is_empty() {
-            lines.push(LineString::from(line));
-        }
-    }
-
-    if track_points.is_empty() {
-        return Ok(None);
-    }
-
-    let stats = TrackStats::from_points(&track_points);
-    stats.merge_into(&mut properties);
-
-    Ok(Some(RawActivity {
-        start_time,
-        properties,
-        title: track.name.clone(),
-        tracks: MultiLineString::new(lines),
-    }))
-}
-
-// FIXME: this is a mess
-fn parse_tcx<R: Read>(reader: &mut BufReader<R>) -> Result<Option<RawActivity>> {
-    // For some reason all my TCX files start with a bunch of spaces?
-    reader.fill_buf()?;
-    while let Some(&b' ') = reader.buffer().first() {
-        reader.consume(1);
-    }
-
-    let tcx = tcx::read(reader)?;
-    let Some(activities) = tcx.activities.map(|it| it.activities) else {
-        return Ok(None);
-    };
-
-    let Some(activity) = activities.first() else {
-        return Ok(None);
-    };
-
-    let start_time = activity
-        .laps
-        .first()
-        .and_then(|lap| lap.tracks.first())
-        .and_then(|track| track.trackpoints.first())
-        .map(|pt| OffsetDateTime::from_unix_timestamp(pt.time.timestamp()).unwrap());
-
-    let mut track_points = vec![];
-    let mut lines = vec![];
-
-    for lap in &activity.laps {
-        for track in &lap.tracks {
-            let mut line = vec![];
-            for pt in &track.trackpoints {
-                let Some(pos) = pt.position.as_ref() else {
-                    continue;
-                };
-
-                let point = Point::new(pos.longitude, pos.latitude);
-                line.push(point);
-
-                track_points.push(TrackPoint {
-                    point,
-                    elevation: pt.altitude_meters,
-                    timestamp: Some(pt.time.timestamp()),
-                });
-            }
-
-            if !line.is_empty() {
-                lines.push(LineString::from(line));
-            }
-        }
-    }
-
-    if lines.is_empty() {
-        return Ok(None);
-    }
-
-    let mut properties = HashMap::new();
-    let stats = TrackStats::from_points(&track_points);
-    stats.merge_into(&mut properties);
-
-    Ok(Some(RawActivity {
-        start_time,
-        tracks: MultiLineString::new(lines),
-        title: None,
-        properties,
+        point_times: time_range(&track_points),
     }))
 }
 
@@ -502,12 +629,13 @@ fn parse_tcx<R: Read>(reader: &mut BufReader<R>) -> Result<Option<RawActivity>> 
 pub fn get_file_type(file_name: &str) -> Option<(MediaType, Compression)> {
     let mut exts = file_name.rsplit('.');
 
+    // Devices and exports often write upper case extensions (`ACTIVITY.FIT`).
     let (comp, ext) = match exts.next()? {
-        "gz" => (Compression::Gzip, exts.next()?),
+        ext if ext.eq_ignore_ascii_case("gz") => (Compression::Gzip, exts.next()?),
         ext => (Compression::None, ext),
     };
 
-    match ext {
+    match ext.to_ascii_lowercase().as_str() {
         "gpx" => Some((MediaType::Gpx, comp)),
         "fit" => Some((MediaType::Fit, comp)),
         "tcx" => Some((MediaType::Tcx, comp)),
@@ -515,13 +643,304 @@ pub fn get_file_type(file_name: &str) -> Option<(MediaType, Compression)> {
     }
 }
 
+/// Store an activity under the key `name`, replacing whatever that key held.
+///
+/// This doesn't look for the same activity under another key. Everything
+/// which imports goes through [`upsert_unique`], which does.
 pub fn upsert(
     conn: &mut rusqlite::Connection,
     name: &str,
-    mut activity: RawActivity,
+    activity: RawActivity,
     config: &db::Config,
 ) -> Result<i64> {
-    let tx = conn.transaction()?;
+    let identity = Identity::of(&activity);
+    let tx = write_transaction(conn)?;
+    let activity_id = upsert_tx(&tx, name, activity, identity, config)?;
+    tx.commit()?;
+
+    Ok(activity_id)
+}
+
+/// Start a transaction which holds the write lock from its first statement.
+///
+/// A plain (deferred) transaction which reads before it writes, as the
+/// duplicate lookup does, only asks for the write lock at its first write. If
+/// another connection has written in the meantime, SQLite fails it there and
+/// then with "database is locked", without waiting out the busy timeout. Two
+/// uploads at the same moment were enough for that.
+pub(crate) fn write_transaction(
+    conn: &mut rusqlite::Connection,
+) -> Result<rusqlite::Transaction<'_>> {
+    Ok(conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?)
+}
+
+/// What became of an activity given to [`upsert_unique`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Upserted {
+    /// Stored, with this id.
+    Stored(i64),
+    /// Stored, in place of the identical activity which was under the key
+    /// `displaced`. That key is now recorded as the duplicate.
+    Displaced {
+        id: i64,
+        displaced: String,
+        kind: MatchKind,
+    },
+    /// Not stored: the activity under the key `of` is the same one.
+    Duplicate { of: String, kind: MatchKind },
+}
+
+/// Store an activity under the key `name`, unless an activity with the same
+/// content hash (see [`dedup::content_hash`]) is already stored under another
+/// key. In that case nothing is stored, and `name` is recorded in
+/// `duplicate_activities`, so that it counts as imported from then on.
+///
+/// Storing under a key which already holds an activity replaces it, as
+/// [`upsert`] does. Rows without a hash (those with fewer than two distinct
+/// points) are never matched.
+pub fn upsert_unique(
+    conn: &mut rusqlite::Connection,
+    name: &str,
+    activity: RawActivity,
+    config: &db::Config,
+) -> Result<Upserted> {
+    upsert_unique_with(conn, name, activity, config, |_| false, |_| false)
+}
+
+/// As [`upsert_unique`]. If the content is already stored under another key,
+/// and `prefer_new` returns true for that key, the two swap places: the new
+/// activity is stored and the old key becomes the duplicate.
+///
+/// A key for which `ignore` returns true is never matched. An import uses
+/// that for what is stored from a file which has changed since: until the
+/// file has been read again, its stored copy says nothing about what the
+/// file holds now.
+pub(crate) fn upsert_unique_with(
+    conn: &mut rusqlite::Connection,
+    name: &str,
+    activity: RawActivity,
+    config: &db::Config,
+    prefer_new: impl Fn(&str) -> bool,
+    ignore: impl Fn(&str) -> bool,
+) -> Result<Upserted> {
+    let identity = Identity::of(&activity);
+    let tx = write_transaction(conn)?;
+
+    let existing = find_duplicate(&tx, name, &identity, config, &ignore)?;
+
+    let result = match existing {
+        None => Upserted::Stored(upsert_tx(&tx, name, activity, identity, config)?),
+
+        Some((displaced, kind)) if prefer_new(&displaced) => {
+            // First, as storing over a key which held something else
+            // forgets what was a duplicate of that.
+            let id = upsert_tx(&tx, name, activity, identity, config)?;
+            // Whatever was a duplicate of the old key is one of the new.
+            tx.execute(
+                "UPDATE duplicate_activities SET duplicate_of = ? WHERE duplicate_of = ?",
+                params![name, displaced],
+            )?;
+            delete_tx(&tx, &displaced)?;
+            record_duplicate(&tx, &displaced, name, kind)?;
+            Upserted::Displaced {
+                id,
+                displaced,
+                kind,
+            }
+        }
+
+        Some((of, kind)) => {
+            // If this key held something else before, that's gone from the
+            // source now, and leaving it would be a stale copy.
+            delete_tx(&tx, name)?;
+            record_duplicate(&tx, name, &of, kind)?;
+            Upserted::Duplicate { of, kind }
+        }
+    };
+
+    tx.commit()?;
+    Ok(result)
+}
+
+/// What an activity is recognized by, other than its key.
+struct Identity {
+    content_hash: Option<String>,
+    signature: Option<Signature>,
+}
+
+impl Identity {
+    fn of(activity: &RawActivity) -> Self {
+        Identity {
+            // From the points as parsed, so it's the same whatever the
+            // trim distance and zoom levels are.
+            content_hash: dedup::content_hash(&activity.tracks),
+            signature: Signature::of(&activity.tracks, activity.point_times),
+        }
+    }
+}
+
+/// The key of an activity already stored, other than under `name`, which is
+/// the same activity as this one: the same points, or, if
+/// `Config::fuzzy_duplicates` is set, the same recording going by its
+/// [`Signature`].
+fn find_duplicate(
+    tx: &rusqlite::Transaction,
+    name: &str,
+    identity: &Identity,
+    config: &db::Config,
+    ignore: &impl Fn(&str) -> bool,
+) -> Result<Option<(String, MatchKind)>> {
+    if let Some(hash) = &identity.content_hash {
+        let mut stmt = tx.prepare_cached(
+            "SELECT file FROM activities \
+             WHERE content_hash = ? AND file != ? \
+             ORDER BY id",
+        )?;
+        let mut rows = stmt.query(params![hash, name])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            if !ignore(&key) {
+                return Ok(Some((key, MatchKind::Exact)));
+            }
+        }
+    }
+
+    if !config.fuzzy_duplicates {
+        return Ok(None);
+    }
+    let Some(signature) = &identity.signature else {
+        return Ok(None);
+    };
+
+    // Everything which started within a few seconds, oldest first.
+    let (from, to) = signature.search_range();
+    let mut stmt = tx.prepare_cached(
+        "SELECT file, track_signature FROM activities \
+         WHERE track_signature >= ? AND track_signature < ? AND file != ? \
+         ORDER BY id",
+    )?;
+    let mut rows = stmt.query(params![from, to, name])?;
+    while let Some(row) = rows.next()? {
+        let key: String = row.get(0)?;
+        let stored: Vec<u8> = row.get(1)?;
+        if !ignore(&key)
+            && Signature::decode(&stored).is_some_and(|other| signature.is_near(&other))
+        {
+            return Ok(Some((key, MatchKind::Fuzzy)));
+        }
+    }
+
+    Ok(None)
+}
+
+/// Remove the activity under `key`, if there is one. Keys recorded as its
+/// duplicates are forgotten, so that they're imported the next time they're
+/// seen.
+pub(crate) fn delete_tx(tx: &rusqlite::Transaction, key: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM activity_tiles \
+         WHERE activity_id IN (SELECT id FROM activities WHERE file = ?)",
+        params![key],
+    )?;
+    tx.execute("DELETE FROM activities WHERE file = ?", params![key])?;
+    tx.execute(
+        "DELETE FROM duplicate_activities WHERE duplicate_of = ?",
+        params![key],
+    )?;
+    Ok(())
+}
+
+/// Remove what is stored for the tracks of the multi-track file `file_key`
+/// beyond its first `keep` tracks. A file that is stored again with fewer
+/// tracks than it had would otherwise leave its old ones behind.
+pub fn delete_tracks_beyond(
+    conn: &mut rusqlite::Connection,
+    file_key: &str,
+    keep: usize,
+) -> Result<usize> {
+    let tx = write_transaction(conn)?;
+
+    // Track keys are `<file_key>#<n>`. '$' is the character after '#'.
+    let first = format!("{file_key}#");
+    let end = format!("{file_key}$");
+
+    let mut stale: Vec<String> = vec![];
+    for table in ["activities", "duplicate_activities"] {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT file FROM {table} WHERE file >= ? AND file < ?"
+        ))?;
+        let keys = stmt.query_map(params![first, end], |row| row.get::<_, String>(0))?;
+        for key in keys {
+            let key = key?;
+            if key[first.len()..].parse::<usize>().is_ok_and(|n| n > keep) {
+                stale.push(key);
+            }
+        }
+    }
+
+    for key in &stale {
+        delete_tx(&tx, key)?;
+        tx.execute(
+            "DELETE FROM duplicate_activities WHERE file = ?",
+            params![key],
+        )?;
+    }
+    tx.commit()?;
+
+    Ok(stale.len())
+}
+
+/// Remove what is stored under each of `keys`: the activity, or the note
+/// that it was a duplicate of another. For tracks which a file had when it
+/// was last stored, and which have nothing in them now.
+pub fn delete_keys(conn: &mut rusqlite::Connection, keys: &[String]) -> Result<()> {
+    let tx = write_transaction(conn)?;
+    for key in keys {
+        delete_tx(&tx, key)?;
+        tx.execute(
+            "DELETE FROM duplicate_activities WHERE file = ?",
+            params![key],
+        )?;
+    }
+    tx.commit()?;
+
+    Ok(())
+}
+
+fn record_duplicate(
+    tx: &rusqlite::Transaction,
+    key: &str,
+    duplicate_of: &str,
+    kind: MatchKind,
+) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO duplicate_activities (file, duplicate_of, kind, created_at) \
+         VALUES (?, ?, ?, ?)",
+    )?
+    .execute(params![
+        key,
+        duplicate_of,
+        kind.as_str(),
+        OffsetDateTime::now_utc()
+    ])?;
+    Ok(())
+}
+
+fn upsert_tx(
+    tx: &rusqlite::Transaction,
+    name: &str,
+    mut activity: RawActivity,
+    identity: Identity,
+    config: &db::Config,
+) -> Result<i64> {
+    let Identity {
+        content_hash,
+        signature,
+    } = identity;
+
+    // Every source spells activity types its own way. This is the one place
+    // all of them pass through, so settle on the canonical spelling here.
+    activity_type::apply(&mut activity.properties);
 
     // Round floats in a JSON value to reduce storage precision noise
     for val in activity.properties.values_mut() {
@@ -534,23 +953,47 @@ pub fn upsert(
         }
     }
 
+    // Keys which were skipped as duplicates of this one were copies of what
+    // it held until now. If that's changing, they aren't copies anymore.
+    let previous_hash: Option<Option<String>> = tx
+        .prepare_cached("SELECT content_hash FROM activities WHERE file = ?")?
+        .query_row(params![name], |row| row.get(0))
+        .optional()?;
+    if previous_hash.is_some_and(|previous| previous != content_hash) {
+        tx.execute(
+            "DELETE FROM duplicate_activities WHERE duplicate_of = ?",
+            params![name],
+        )?;
+    }
+
+    // And this key is an activity in its own right.
+    tx.prepare_cached("DELETE FROM duplicate_activities WHERE file = ?")?
+        .execute(params![name])?;
+
     let activity_id: i64 = tx.query_row(
         "\
-        INSERT INTO activities (file, title, start_time, properties, created_at) \
-        VALUES (?, ?, ?, JSONB(?), ?) \
+        INSERT INTO activities \
+            (file, title, start_time, properties, created_at, content_hash, track_signature) \
+        VALUES (?, ?, ?, JSONB(?), ?, ?, ?) \
         ON CONFLICT (file) DO UPDATE SET \
             title = excluded.title \
             , start_time = excluded.start_time \
             , properties = excluded.properties \
             , created_at = excluded.created_at \
+            , content_hash = excluded.content_hash \
+            , track_signature = excluded.track_signature \
         RETURNING id",
         params![
             name,
             activity.title,
             // Stored as TEXT and filtered lexically, so offsets must be uniform.
-            activity.start_time.map(|t| t.to_offset(UtcOffset::UTC)),
+            utc_start_time(activity.start_time),
             serde_json::to_string(&activity.properties)?,
             OffsetDateTime::now_utc(),
+            content_hash,
+            // Stored whether or not fuzzy duplicates are being skipped, so
+            // that turning it on later doesn't need a re-import.
+            signature.map(|s| s.encode()),
         ],
         |row| row.get(0),
     )?;
@@ -563,35 +1006,193 @@ pub fn upsert(
 
     let mut insert_tile = tx.prepare_cached(
         "\
-        INSERT INTO activity_tiles (activity_id, z, x, y, coords) \
-        VALUES (?, ?, ?, ?, ?)",
+        INSERT INTO activity_tiles (z, x, y, activity_id, part, coords) \
+        VALUES (?, ?, ?, ?, ?, ?)",
     )?;
+    // How many lines each tile has so far
+    let mut parts: HashMap<(u8, u32, u32), u32> = HashMap::new();
 
     let tile_size = config.tile_extent as f64;
     for (tile, line) in activity.clip_to_tiles(config).iter() {
         // Have to type-dance a bit because geo::Simplify requires f64
-        let simplified_line = line
-            .map_coords(|c| {
+        let simplified_line = simplify_line(
+            &line.map_coords(|c| {
                 // For reasons I cannot remember, we store tile activity data
                 // with inverted Y coordinates from the pixel data.
                 let flip_y = tile_size - c.y;
                 (c.x, flip_y).into()
-            })
-            .simplify(4.0);
+            }),
+            4.0,
+        );
 
         let coords = encode_line(&simplified_line)?;
-        insert_tile.insert(params![activity_id, tile.z, tile.x, tile.y, coords])?;
+        let part = parts.entry((tile.z, tile.x, tile.y)).or_default();
+        insert_tile.execute(params![tile.z, tile.x, tile.y, activity_id, *part, coords])?;
+        *part += 1;
     }
 
     drop(insert_tile);
-    tx.commit()?;
 
     Ok(activity_id)
+}
+
+/// How many point-to-chord distances [`simplify_line`] may work out for each
+/// point of a line before it stops splitting at the farthest point. See there.
+const SIMPLIFY_WORK_PER_POINT: usize = 256;
+
+/// Once that's used up, a range longer than this is cut into pieces this long.
+const SIMPLIFY_CHUNK: usize = 64;
+
+/// Ramer-Douglas-Peucker simplification, keeping exactly the points that
+/// `geo::Simplify` keeps, for any line a recording gives.
+///
+/// `geo` recurses once per split. A line which splits off one point at a time
+/// (a sawtooth of some 8,000 points within one tile is enough) goes deep
+/// enough to overflow the stack of the thread it runs on, which aborts the
+/// process. This keeps the ranges still to be split on the heap instead.
+///
+/// Such a line also takes time which grows with the square of its length,
+/// since every split looks at all the points left: seconds for a 1MB file,
+/// and many minutes for the largest file which can be uploaded. So the work
+/// is counted, and a line which has used [`SIMPLIFY_WORK_PER_POINT`] distances
+/// per point has what is left of it cut at every [`SIMPLIFY_CHUNK`]th point,
+/// with those points kept and each piece simplified as before. That's still
+/// within `epsilon` of the line, with more points than it needed, and it
+/// bounds the time by the length of the line.
+///
+/// A recorded track, which splits somewhere in the middle more often than
+/// not, uses a small fraction of that. No line of up to
+/// `2 * SIMPLIFY_WORK_PER_POINT` points can use it up, whatever its shape.
+fn simplify_line(line: &LineString<f64>, epsilon: f64) -> LineString<f64> {
+    simplify_line_counted(line, epsilon).0
+}
+
+/// As [`simplify_line`], also returning how many distances were worked out.
+fn simplify_line_counted(line: &LineString<f64>, epsilon: f64) -> (LineString<f64>, usize) {
+    let coords = &line.0;
+    if coords.len() <= 2 || epsilon <= 0.0 {
+        return (line.clone(), 0);
+    }
+
+    let mut keep = vec![false; coords.len()];
+    keep[0] = true;
+    keep[coords.len() - 1] = true;
+
+    let budget = coords.len().saturating_mul(SIMPLIFY_WORK_PER_POINT);
+    let mut work = 0;
+
+    let mut ranges = vec![(0, coords.len() - 1)];
+    while let Some((first, last)) = ranges.pop() {
+        if last - first < 2 {
+            continue;
+        }
+
+        if work > budget && last - first > SIMPLIFY_CHUNK {
+            let mut from = first;
+            while last - from > SIMPLIFY_CHUNK {
+                let to = from + SIMPLIFY_CHUNK;
+                keep[to] = true;
+                ranges.push((from, to));
+                from = to;
+            }
+            ranges.push((from, last));
+            continue;
+        }
+        work += last - first - 1;
+
+        // The point furthest from the line between the ends. Of several
+        // equally far, the last one, as `geo` has it.
+        let chord = ChordDistance::new(coords[first], coords[last]);
+        let mut farthest = (first, 0.0);
+        for (i, coord) in coords.iter().enumerate().take(last).skip(first + 1) {
+            let distance = chord.to(*coord);
+            if distance >= farthest.1 {
+                farthest = (i, distance);
+            }
+        }
+
+        if farthest.1 > epsilon {
+            keep[farthest.0] = true;
+            ranges.push((first, farthest.0));
+            ranges.push((farthest.0, last));
+        }
+    }
+
+    let simplified = coords
+        .iter()
+        .zip(keep)
+        .filter_map(|(coord, keep)| keep.then_some(*coord))
+        .collect();
+    (simplified, work)
+}
+
+/// The distance from a point to the line segment between two others, for
+/// many points and one segment.
+///
+/// This is `Euclidean.distance(point, &Line::new(start, end))` step for step,
+/// so that it gives the same number down to the last bit: which of two
+/// nearly equally far points is kept depends on it. What it saves is working
+/// out the length of the segment again for every point, which was most of
+/// the time simplification took.
+struct ChordDistance {
+    start: geo_types::Coord<f64>,
+    end: geo_types::Coord<f64>,
+    dx: f64,
+    dy: f64,
+    /// `None` if the ends are the same point, or so close or so far apart
+    /// that `geo` takes a slower path. Then so does this.
+    length: Option<(f64, f64)>,
+}
+
+impl ChordDistance {
+    fn new(start: geo_types::Coord<f64>, end: geo_types::Coord<f64>) -> Self {
+        let (dx, dy) = (end.x - start.x, end.y - start.y);
+        let squared = dx * dx + dy * dy;
+        let usual = start != end && squared.is_finite() && squared >= f64::MIN_POSITIVE;
+        ChordDistance {
+            start,
+            end,
+            dx,
+            dy,
+            length: usual.then(|| (squared, dx.hypot(dy))),
+        }
+    }
+
+    #[inline]
+    fn to(&self, point: geo_types::Coord<f64>) -> f64 {
+        let Some((squared, length)) = self.length else {
+            return Euclidean.distance(point, &geo::Line::new(self.start, self.end));
+        };
+
+        let (px, py) = (point.x - self.start.x, point.y - self.start.y);
+        let r = (px * self.dx + py * self.dy) / squared;
+        if r <= 0.0 {
+            return (self.start.x - point.x).hypot(self.start.y - point.y);
+        }
+        if r >= 1.0 {
+            return (self.end.x - point.x).hypot(self.end.y - point.y);
+        }
+        ((py * self.dx - px * self.dy) / squared).abs() * length
+    }
+}
+
+/// A start time as it's stored: in UTC, or not at all if it can't be written
+/// as a four digit year there.
+///
+/// A time near either end of the range (`9999-12-31T23:59:59-01:00`,
+/// `0000-01-01T00:00:00+01:00`) is a valid time in its own offset but not in
+/// UTC. `OffsetDateTime::to_offset` panics on the first, and the second is
+/// stored but can't be formatted when it's read back.
+fn utc_start_time(time: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
+    time.and_then(|t| t.checked_to_offset(UtcOffset::UTC))
+        .filter(|t| (0..=9999).contains(&t.year()))
 }
 
 pub struct PropertySource {
     base_dir: PathBuf,
     path_props: HashMap<PathBuf, HashMap<String, serde_json::Value>>,
+    /// Whether this is a CSV the user gave, rather than no CSV at all.
+    given: bool,
 }
 
 impl Default for PropertySource {
@@ -599,6 +1200,7 @@ impl Default for PropertySource {
         Self {
             base_dir: PathBuf::new(),
             path_props: HashMap::new(),
+            given: false,
         }
     }
 }
@@ -607,58 +1209,81 @@ impl PropertySource {
     pub fn from_csv(csv_path: &Path) -> Result<Self> {
         const JOIN_COL: &str = "filename";
 
-        let base_dir = csv_path.parent().unwrap_or(Path::new("/")).canonicalize()?;
+        let failed = || format!("failed to read the --join CSV {}", csv_path.display());
 
-        let mut rdr = csv::Reader::from_path(csv_path)?;
+        // The parent of a bare file name is the empty path, which stands
+        // for the current directory but isn't one to canonicalize.
+        let base_dir = match csv_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            Some(_) => Path::new("."),
+            None => Path::new("/"),
+        }
+        .canonicalize()
+        .with_context(failed)?;
+
+        let mut rdr = csv::Reader::from_path(csv_path).with_context(failed)?;
         let mut path_props = HashMap::new();
+        let mut unnamed = 0;
 
         // Normalize header naming
         let headers = StringRecord::from_iter(
-            rdr.headers()?
+            rdr.headers()
+                .with_context(failed)?
                 .iter()
                 .map(|hdr| hdr.to_lowercase().replace(' ', "_")),
         );
+
+        // Without the column no row can be matched to a file, and every
+        // file which was imported with a row would lose its properties.
+        // That's a wrong or cut short file, not a CSV with nothing to say.
+        if !headers.iter().any(|hdr| hdr == JOIN_COL) {
+            anyhow::bail!(
+                "the --join CSV {} has no `{JOIN_COL}` column",
+                csv_path.display()
+            );
+        }
         rdr.set_headers(headers);
 
         for row in rdr.deserialize() {
-            let mut row: HashMap<String, String> = row?;
+            let mut row: HashMap<String, String> = row.with_context(failed)?;
 
             // Only keep the non-empty keys
             row.retain(|_k, v| !v.trim().is_empty());
 
-            // TODO: report error if this is missing
+            // A row with nothing in the column is for an activity without
+            // a file, such as one entered by hand in a Strava export.
             let Some(filename) = row.remove(JOIN_COL) else {
-                tracing::warn!(?row, "missing {JOIN_COL} column");
+                unnamed += 1;
                 continue;
             };
 
-            let json_props = row
-                .into_iter()
-                .map(|(k, v)| {
-                    let val =
-                        serde_json::Value::from_str(&v).unwrap_or(serde_json::Value::String(v));
-                    (k, val)
-                })
-                .collect();
+            let json_props = row.into_iter().map(|(k, v)| (k, csv_value(v))).collect();
 
             path_props.insert(PathBuf::from(filename), json_props);
+        }
+
+        if unnamed > 0 {
+            tracing::info!(
+                "{unnamed} rows of the --join CSV have nothing in the `{JOIN_COL}` column, \
+                 and were passed over"
+            );
         }
 
         Ok(Self {
             base_dir,
             path_props,
+            given: true,
         })
     }
 
-    fn file_key(&self, path: &Path) -> Option<String> {
-        // When we're importing from a Strava activity export, normalize the
-        // file names so that we can de-dupe imports more effectively later (via
-        // API or some such).
-        if let Some(id) = self.strava_activity_id(path) {
-            return Some(format!("strava:{id}"));
-        }
+    /// Whether a CSV was given. If not, no file has a row.
+    pub(crate) fn is_given(&self) -> bool {
+        self.given
+    }
 
-        Some(path.to_str()?.to_owned())
+    /// The CSV row for the file at `path`, without its empty cells.
+    pub(crate) fn row(&self, path: &Path) -> Option<&HashMap<String, serde_json::Value>> {
+        self.lookup_props(path)
     }
 
     fn lookup_props(&self, path: &Path) -> Option<&HashMap<String, serde_json::Value>> {
@@ -666,32 +1291,16 @@ impl PropertySource {
         let basename = path.strip_prefix(&self.base_dir).ok()?;
         self.path_props.get(basename)
     }
+}
 
-    /// Check if metadata structure matches Strava activity export format and
-    /// return the `Activity ID` if so.
-    fn strava_activity_id(&self, path: &Path) -> Option<String> {
-        const STRAVA_ACTIVITY_ID_COL: &str = "activity_id";
-
-        let props = self.lookup_props(path)?;
-        match props.get(STRAVA_ACTIVITY_ID_COL)? {
-            serde_json::Value::Number(n) => Some(n.to_string()),
-            serde_json::Value::String(s) => Some(s.clone()),
-            _ => None,
-        }
-    }
-
-    /// Merge properties from the attribute source into the activity.
-    fn enrich(&self, path: &Path, activity: &mut RawActivity) {
-        let Some(props) = self.lookup_props(path) else {
-            // We'll get here if there are activities in the import directory which don't have
-            // a corresponding line in the metadata file.
-            return;
-        };
-
-        for (k, v) in props {
-            activity.properties.insert(k.clone(), v.clone());
-        }
-    }
+/// Remember that the activity fetched under the key `file` has no track, so
+/// that it counts as known (see [`known_files`]) and isn't downloaded again.
+pub(crate) fn record_without_track(conn: &rusqlite::Connection, file: &str) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO fetched_without_track (file) VALUES (?)",
+        [file],
+    )?;
+    Ok(())
 }
 
 /// The set of `file` keys already stored, used to skip re-importing activities.
@@ -700,6 +1309,15 @@ pub fn known_files(conn: &rusqlite::Connection) -> Result<HashSet<String>> {
         .prepare(
             "\
             SELECT DISTINCT file FROM activities
+            UNION
+
+            -- Keys whose activity wasn't stored, because it's already here
+            -- under another key.
+            SELECT file FROM duplicate_activities
+            UNION
+
+            -- Keys of activities with nothing in them to import.
+            SELECT file FROM fetched_without_track
             UNION
 
             -- Also try to dedupe Garmin activities imported via intervals.icu
@@ -715,109 +1333,48 @@ pub fn known_files(conn: &rusqlite::Connection) -> Result<HashSet<String>> {
     Ok(files)
 }
 
-pub fn import_path(
-    path: &Path,
-    db: &Database,
-    config: &Config,
-    prop_source: &PropertySource,
-) -> Result<()> {
-    let mut conn = db.connection()?;
-
-    // Skip any files that are already in the database.
-    let known_files = known_files(&conn)?;
-
-    tracing::info!(
-        path = ?path,
-        count_known_files = known_files.len(),
-        "starting activity import"
-    );
-
-    let imported = AtomicU32::new(0);
-    let skipped = AtomicU32::new(0);
-    let failed = AtomicU32::new(0);
-
-    let (tx, rx) = mpsc::sync_channel::<(String, RawActivity)>(64);
-
-    // Read activity files in parallel, but write to DB sequentially to avoid
-    // lock contention.
-    std::thread::scope(|scope| {
-        let write_thread = scope.spawn(|| -> Result<()> {
-            for (file_key, activity) in rx {
-                upsert(&mut conn, &file_key, activity, config)
-                    .with_context(|| format!("failed to import {file_key}"))?;
-
-                imported.fetch_add(1, Ordering::Relaxed);
-            }
-            Ok(())
-        });
-
-        let read_result = WalkDir::new(path)
-            .into_iter()
-            .par_bridge()
-            .filter_map(|dir| {
-                let dir = dir.ok()?;
-                if !dir.file_type().is_file() {
-                    return None;
-                }
-
-                let path = dir.path();
-
-                let file_key = prop_source.file_key(path)?;
-                if !known_files.contains(&file_key) {
-                    Some((path.to_owned(), file_key))
-                } else {
-                    tracing::debug!(?path, "skipping, already imported");
-                    skipped.fetch_add(1, Ordering::Relaxed);
-                    None
-                }
-            })
-            .filter_map(|(path, file_key)| {
-                let activity = read_file(&path)
-                    .inspect_err(|err| {
-                        tracing::error!(?path, ?err, "failed to read activity");
-                        failed.fetch_add(1, Ordering::Relaxed);
-                    })
-                    .inspect(|activity| {
-                        if activity.is_none() {
-                            tracing::debug!(?path, "skipping, no track data");
-                            skipped.fetch_add(1, Ordering::Relaxed);
-                        }
-                    })
-                    .ok()??;
-
-                Some((path, file_key, activity))
-            })
-            .try_for_each_with(tx, |tx, (path, file_key, mut activity)| {
-                tracing::debug!(?path, "importing activity");
-
-                // Merge with activity properties
-                prop_source.enrich(&path, &mut activity);
-
-                tx.send((file_key, activity))
-                    .map_err(|_| anyhow!("DB writer finished before activity reader"))
-            });
-
-        let write_result = write_thread.join().expect("db writer thread panicked");
-        write_result.and(read_result)
-    })?;
-
-    // Update table statistics post-import
-    conn.execute_batch("ANALYZE;")?;
-
-    tracing::info!(
-        ?imported,
-        ?skipped,
-        ?failed,
-        "finished import from {:?}",
-        path
-    );
-
-    Ok(())
-}
+pub use crate::sync::{ImportSummary, import_path};
 
 #[cfg(test)]
 mod tests {
+    use geo::Simplify;
+
+    use std::fs::File;
+
     use super::*;
+
+    #[test]
+    fn test_csv_values() {
+        let value = |cell: &str| csv_value(cell.to_owned());
+        assert_eq!(value("12.5"), serde_json::json!(12.5));
+        assert_eq!(value("true"), serde_json::json!(true));
+        for text in ["null", "[1,2]", r#"{"a":1}"#, r#""hello""#, "Dog", "12 km"] {
+            assert_eq!(value(text), serde_json::json!(text));
+        }
+    }
+    use crate::db::Database;
+
+    #[test]
+    fn test_get_file_type_ignores_case() {
+        for (name, gzipped) in [
+            ("ride.fit", false),
+            ("RIDE.FIT", false),
+            ("Ride.Gpx", false),
+            ("ride.TCX", false),
+            ("ride.FIT.gz", true),
+            ("RIDE.GPX.GZ", true),
+        ] {
+            let (_, comp) = get_file_type(name).expect(name);
+            assert_eq!(matches!(comp, Compression::Gzip), gzipped, "{name}");
+        }
+
+        assert!(matches!(
+            get_file_type("RIDE.FIT"),
+            Some((MediaType::Fit, Compression::None))
+        ));
+        assert!(get_file_type("ride.txt").is_none());
+        assert!(get_file_type("ride.gz").is_none());
+    }
 
     fn test_activity(coords: Vec<(f64, f64)>) -> RawActivity {
         RawActivity {
@@ -825,6 +1382,7 @@ mod tests {
             start_time: None,
             properties: HashMap::new(),
             tracks: MultiLineString::from(LineString::from(coords)),
+            point_times: None,
         }
     }
 
@@ -855,6 +1413,257 @@ mod tests {
     }
 
     #[test]
+    fn test_clip_drops_points_without_a_real_longitude() {
+        let config = db::Config {
+            zoom_levels: vec![8, 16],
+            trim_dist: 0.0,
+            ..db::Config::default()
+        };
+        let clean = vec![
+            (13.4001, 52.5201),
+            (13.4002, 52.5202),
+            (13.4003, 52.5203),
+            (13.4004, 52.5204),
+        ];
+        let expected: Vec<_> = test_activity(clean.clone())
+            .clip_to_tiles(&config)
+            .iter()
+            .map(|(tile, line)| (*tile, line.clone()))
+            .collect();
+
+        // A GPX file can say `lon="NaN"`. That used to draw a line to x = 0.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut coords = clean.clone();
+            coords.insert(2, (bad, 52.5202));
+
+            let clipped: Vec<_> = test_activity(coords)
+                .clip_to_tiles(&config)
+                .iter()
+                .map(|(tile, line)| (*tile, line.clone()))
+                .collect();
+            assert_eq!(clipped, expected, "longitude {bad}");
+        }
+    }
+
+    /// A minimal FIT file: two `record` messages with a 64 bit timestamp.
+    fn fit_with_timestamp(timestamp: i64) -> Vec<u8> {
+        // Definition: local type 0, little endian, global message 20 (record),
+        // fields as (number, size, base type).
+        let mut body = vec![0x40, 0, 0, 20, 0, 3];
+        body.extend_from_slice(&[253, 8, 0x8e]); // timestamp, sint64
+        body.extend_from_slice(&[0, 4, 0x85]); // position_lat, sint32
+        body.extend_from_slice(&[1, 4, 0x85]); // position_long, sint32
+
+        for (lat, lon) in [(626_000_000i32, 159_000_000i32), (626_001_000, 159_001_000)] {
+            body.push(0);
+            body.extend_from_slice(&timestamp.to_le_bytes());
+            body.extend_from_slice(&lat.to_le_bytes());
+            body.extend_from_slice(&lon.to_le_bytes());
+        }
+
+        let mut file = vec![14, 0x20, 0, 0];
+        file.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        file.extend_from_slice(b".FIT");
+        file.extend_from_slice(&[0, 0]); // header CRC, not validated
+        file.extend(body);
+        file.extend_from_slice(&[0, 0]); // data CRC, not validated
+        file
+    }
+
+    fn read_fit(bytes: Vec<u8>) -> Result<Option<RawActivity>> {
+        read(
+            std::io::Cursor::new(bytes),
+            MediaType::Fit,
+            Compression::None,
+        )
+    }
+
+    #[test]
+    fn test_fit_out_of_range_timestamp_is_an_error() {
+        let activity = read_fit(fit_with_timestamp(1_000_000_000))
+            .unwrap()
+            .expect("valid file should parse");
+        assert_eq!(activity.start_time.unwrap().year(), 2021);
+        assert_eq!(activity.tracks.0[0].0.len(), 2);
+
+        // Past year 9999, which `time` can't represent.
+        assert!(read_fit(fit_with_timestamp(400_000_000_000)).is_err());
+        assert!(read_fit(fit_with_timestamp(-400_000_000_000)).is_err());
+
+        // Far enough out that fitparser itself panics.
+        assert!(read_fit(fit_with_timestamp(10_000_000_000_000_000)).is_err());
+        assert!(read_fit(fit_with_timestamp(i64::MIN)).is_err());
+    }
+
+    #[test]
+    fn test_empty_fit_is_an_error() {
+        for bytes in [vec![], b"not a FIT file".to_vec(), vec![0u8; 64]] {
+            let err = read_fit(bytes.clone()).err();
+            assert!(err.is_some(), "{bytes:?} should not read as a FIT file");
+        }
+        let err = read_fit(vec![]).err().unwrap();
+        assert!(format!("{err:#}").contains("not a FIT file"), "{err:#}");
+    }
+
+    #[test]
+    fn test_track_key_format() {
+        // The first (usually only) activity in a file keeps the file's key.
+        assert_eq!(track_key("/data/ride.gpx", 0), "/data/ride.gpx");
+        assert_eq!(track_key("upload:ride.gpx", 0), "upload:ride.gpx");
+        assert_eq!(track_key("strava:123", 0), "strava:123");
+
+        // Later ones append their one-based position in the file.
+        assert_eq!(track_key("/data/all.gpx", 1), "/data/all.gpx#2");
+        assert_eq!(track_key("upload:all.gpx.gz", 9), "upload:all.gpx.gz#10");
+    }
+
+    const MULTI_TRACK: &str = "tests/fixtures_multitrack/multi_track.gpx";
+
+    #[test]
+    fn test_read_all_gzipped_gpx() {
+        use std::io::Write;
+
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&std::fs::read(MULTI_TRACK).unwrap()).unwrap();
+        let bytes = std::io::Cursor::new(gz.finish().unwrap());
+
+        let activities: Vec<_> =
+            read_all(bytes, MediaType::Gpx, Compression::Gzip, false).collect();
+        assert_eq!(activities.len(), 5, "one item per <trk>");
+
+        let readable = activities.iter().filter(|a| matches!(a, Ok(Some(_))));
+        assert_eq!(readable.count(), 3);
+    }
+
+    #[test]
+    fn test_read_returns_first_activity() {
+        let file = File::open(MULTI_TRACK).unwrap();
+        let activity = read(file, MediaType::Gpx, Compression::None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(activity.title.as_deref(), Some("Morning Loop"));
+    }
+
+    /// `(file, created_at)` for every stored activity, ordered by key.
+    fn stored_activities(db: &Database) -> Vec<(String, String)> {
+        let conn = db.connection().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT file, created_at FROM activities ORDER BY file")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    fn import(db: &Database, path: &Path) {
+        import_with(db, path, &ImportOptions::default());
+    }
+
+    fn import_with(db: &Database, path: &Path, options: &ImportOptions) {
+        let config = db.load_config().unwrap();
+        import_path(path, db, &config, &PropertySource::default(), options).unwrap();
+    }
+
+    #[test]
+    fn test_import_multi_track_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.sqlite3")).unwrap();
+        let path = Path::new(MULTI_TRACK).canonicalize().unwrap();
+        let file_key = path.to_str().unwrap();
+
+        import(&db, &path);
+
+        // Track 3 is unreadable. Track 4 is virtual, which is kept. The
+        // rest keep the position they have in the file.
+        let files: Vec<_> = stored_activities(&db).into_iter().map(|a| a.0).collect();
+        assert_eq!(
+            files,
+            [
+                file_key.to_owned(),
+                format!("{file_key}#2"),
+                format!("{file_key}#4"),
+                format!("{file_key}#5")
+            ]
+        );
+
+        let conn = db.connection().unwrap();
+        let (title, activity_type, start_time): (String, Option<String>, String) = conn
+            .query_row(
+                "SELECT title, properties ->> 'activity_type', start_time \
+                 FROM activities WHERE file = ?",
+                params![format!("{file_key}#2")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Spring R&R <fast> ---- Racing");
+        assert_eq!(activity_type, None);
+        assert!(start_time.starts_with("2021-04-02"), "{start_time}");
+
+        let tiles: i64 = conn
+            .query_row(
+                "SELECT count(DISTINCT activity_id) FROM activity_tiles",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tiles, 4, "each activity has its own tiles");
+    }
+
+    #[test]
+    fn test_reimport_multi_track_file_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.sqlite3")).unwrap();
+        let path = Path::new(MULTI_TRACK).canonicalize().unwrap();
+
+        import(&db, &path);
+        let first = stored_activities(&db);
+        assert_eq!(first.len(), 4);
+
+        // Importing the file again, alone or via its directory, changes nothing.
+        import(&db, &path);
+        import(&db, path.parent().unwrap());
+        assert_eq!(first, stored_activities(&db));
+    }
+
+    #[test]
+    fn test_interrupted_multi_track_import_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.sqlite3")).unwrap();
+        let path = Path::new(MULTI_TRACK).canonicalize().unwrap();
+        let file_key = path.to_str().unwrap();
+
+        import(&db, &path);
+        let first = stored_activities(&db);
+
+        // A file which was only partly imported looks like this: some of
+        // its tracks present, others missing.
+        db.connection()
+            .unwrap()
+            .execute(
+                "DELETE FROM activities WHERE file IN (?, ?)",
+                params![file_key, format!("{file_key}#5")],
+            )
+            .unwrap();
+
+        import(&db, &path);
+        let second = stored_activities(&db);
+
+        let files = |a: &[(String, String)]| a.iter().map(|a| a.0.clone()).collect::<Vec<_>>();
+        assert_eq!(files(&first), files(&second), "missing tracks are back");
+
+        // The same without the file's record, as a run which was stopped
+        // before the file was finished leaves it.
+        let conn = db.connection().unwrap();
+        conn.execute("DELETE FROM import_files", []).unwrap();
+        conn.execute("DELETE FROM activities WHERE file = ?", params![file_key])
+            .unwrap();
+        drop(conn);
+        import(&db, &path);
+        assert_eq!(files(&first), files(&stored_activities(&db)));
+    }
+
+    #[test]
     fn test_upsert_stores_no_empty_lines() {
         let db = Database::memory().unwrap();
         let mut conn = db.connection().unwrap();
@@ -877,6 +1686,223 @@ mod tests {
             .unwrap();
         assert!(rows > 0);
         assert_eq!(short, 0, "{short} of {rows} rows have < 2 points");
+    }
+
+    #[test]
+    fn test_simplify_line_matches_geo() {
+        // A small fixed-seed generator, so the lines are the same every run.
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |range: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % range
+        };
+
+        for case in 0..2000 {
+            let len = next(40) as usize;
+            // Tile pixel coordinates are whole numbers, which makes ties
+            // between equally far points common. Keep those in.
+            let spread = [4, 16, 2048][case % 3];
+            let line: LineString<f64> = (0..len)
+                .map(|_| (next(spread) as f64, next(spread) as f64))
+                .collect();
+
+            for epsilon in [0.0, 1.0, 4.0] {
+                assert_eq!(
+                    simplify_line(&line, epsilon),
+                    line.simplify(epsilon),
+                    "{line:?} at {epsilon}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_fit_header_longer_than_the_file_is_an_error() {
+        // The first byte is the length of the header, 12 or 14 in a real
+        // file. The last two are the header's checksum, which decides which
+        // of two places reads that many bytes.
+        for checksum in [[0x91, 0x8a], [0, 0]] {
+            let mut file = vec![0xf2, 0x20, 0x54, 0x08, 0, 0, 0, 0];
+            file.extend_from_slice(b".FIT");
+            file.extend_from_slice(&checksum);
+
+            let result = read(
+                std::io::Cursor::new(file),
+                MediaType::Fit,
+                Compression::None,
+            );
+            assert!(result.is_err(), "{checksum:?}");
+        }
+    }
+
+    #[test]
+    fn test_chord_distance_is_geo_distance_to_the_bit() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        // Whole pixels (where ties come from), fractions, and the far ends
+        // of what a float holds.
+        let mut coord = |kind: u64| -> geo_types::Coord<f64> {
+            let mut one = || match kind % 4 {
+                0 => (next() % 8) as f64,
+                1 => (next() % 2049) as f64,
+                2 => (next() % 1_000_000) as f64 / 977.0 - 500.0,
+                _ => [0.0, 1e-200, -1e-170, 1e160, -1e300, f64::MAX, 5e-324][(next() % 7) as usize],
+            };
+            (one(), one()).into()
+        };
+
+        for case in 0..200_000_u64 {
+            let (start, end, point) = (coord(case), coord(case / 4), coord(case / 16));
+            let ours = ChordDistance::new(start, end).to(point);
+            let geos = Euclidean.distance(point, &geo::Line::new(start, end));
+            assert_eq!(
+                ours.to_bits(),
+                geos.to_bits(),
+                "{point:?} to {start:?}-{end:?}: {ours} != {geos}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_simplify_line_survives_a_long_sawtooth() {
+        // Every peak is as far from the line between the ends as every other,
+        // so each split takes off a single point. `geo::Simplify` overflows
+        // the stack on this.
+        let line: LineString<f64> = (0..12_000)
+            .map(|i| (f64::from(i) * 0.01, f64::from(i % 2) * 14.0))
+            .collect();
+
+        // Left to itself it keeps nearly every point, each being a corner.
+        // It runs out of work long before that (see `simplify_line`), and
+        // what is left is kept at every `SIMPLIFY_CHUNK`th point at least.
+        let simplified = simplify_line(&line, 4.0);
+        assert!(simplified.0.len() > line.0.len() / (SIMPLIFY_CHUNK + 1));
+        assert!(simplified.0.len() < line.0.len());
+    }
+
+    /// A line of `len` points where every split takes off the first point
+    /// left: the peaks get closer to the line between the ends as they go.
+    fn sawtooth(len: u32) -> LineString<f64> {
+        (0..len)
+            .map(|i| (f64::from(i) * 0.01, f64::from(i % 2) * 14.0))
+            .collect()
+    }
+
+    #[test]
+    fn test_simplify_line_work_grows_with_the_length_of_the_line() {
+        let len = 40_000;
+        let line = sawtooth(len as u32);
+        let (simplified, work) = simplify_line_counted(&line, 4.0);
+
+        // Splitting off a point at a time would take len * len / 2 distances,
+        // 800 million here.
+        assert!(
+            work <= len * (SIMPLIFY_WORK_PER_POINT + SIMPLIFY_CHUNK),
+            "{work} distances for {len} points"
+        );
+
+        // It's still a simplification: the same ends, points of the line in
+        // their order, and every point left out within epsilon of the part
+        // which stands in for it.
+        assert_eq!(simplified.0.first(), line.0.first());
+        assert_eq!(simplified.0.last(), line.0.last());
+        let mut kept = simplified.0.windows(2);
+        let mut part = kept.next().unwrap();
+        for coord in &line.0 {
+            // x only goes up, so it says which part a point belongs to.
+            while coord.x > part[1].x {
+                part = kept.next().expect("kept points are in line order");
+            }
+            let distance = Euclidean.distance(*coord, &geo::Line::new(part[0], part[1]));
+            assert!(distance <= 4.0, "{coord:?} is {distance} from {part:?}");
+        }
+        assert!(kept.next().is_none());
+    }
+
+    #[test]
+    fn test_simplify_line_is_exact_for_a_short_sawtooth() {
+        // The worst shape there is, at the longest length which can't run
+        // out of work whatever its shape.
+        let line = sawtooth(2 * SIMPLIFY_WORK_PER_POINT as u32);
+        assert_eq!(simplify_line(&line, 4.0), line.simplify(4.0));
+    }
+
+    #[test]
+    fn test_upsert_drops_start_time_out_of_range_in_utc() {
+        use time::format_description::well_known::Rfc3339;
+
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+
+        // Each of these is a valid time as written. The first two aren't
+        // once they're in UTC: year 10000, and the year before year 0.
+        for (key, time, kept) in [
+            ("late.gpx", "9999-12-31T23:59:59-01:00", false),
+            ("early.gpx", "0000-01-01T00:00:00+01:00", false),
+            ("fine.gpx", "2020-06-01T12:00:00+02:00", true),
+        ] {
+            let mut activity = test_activity(vec![(13.40, 52.52), (13.41, 52.53)]);
+            activity.start_time = Some(OffsetDateTime::parse(time, &Rfc3339).unwrap());
+            upsert(&mut conn, key, activity, &db::Config::default()).unwrap();
+
+            let stored: Option<OffsetDateTime> = conn
+                .query_row(
+                    "SELECT start_time FROM activities WHERE file = ?",
+                    params![key],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored.is_some(), kept, "{time}");
+        }
+
+        // And everything stored can be listed.
+        let info = db.activity_info(&db::ActivityFilter::default()).unwrap();
+        assert_eq!(info.len(), 3);
+        for activity in info {
+            serde_json::to_string(&activity).unwrap();
+        }
+    }
+
+    fn tcx_with_time(time: &str) -> Vec<u8> {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+<Activities><Activity Sport="Biking"><Id>2020-01-01T00:00:00Z</Id>
+<Lap StartTime="2020-01-01T00:00:00Z"><TotalTimeSeconds>1</TotalTimeSeconds>
+<DistanceMeters>1</DistanceMeters><Calories>1</Calories><Intensity>Active</Intensity>
+<TriggerMethod>Manual</TriggerMethod><Track>
+<Trackpoint><Time>{time}</Time><Position><LatitudeDegrees>52.52</LatitudeDegrees>
+<LongitudeDegrees>13.40</LongitudeDegrees></Position></Trackpoint>
+<Trackpoint><Time>{time}</Time><Position><LatitudeDegrees>52.53</LatitudeDegrees>
+<LongitudeDegrees>13.41</LongitudeDegrees></Position></Trackpoint>
+</Track></Lap></Activity></Activities></TrainingCenterDatabase>"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn test_tcx_out_of_range_timestamp_is_an_error() {
+        let read_tcx = |time| {
+            read(
+                std::io::Cursor::new(tcx_with_time(time)),
+                MediaType::Tcx,
+                Compression::None,
+            )
+        };
+
+        let activity = read_tcx("2020-01-01T00:00:00Z").unwrap().unwrap();
+        assert_eq!(activity.start_time.unwrap().year(), 2020);
+
+        // In UTC these land in year 10000 and later.
+        assert!(read_tcx("9999-12-31T23:59:59-23:00").is_err());
+        assert!(read_tcx("+20000-01-01T00:00:00Z").is_err());
     }
 
     #[test]
@@ -910,5 +1936,1532 @@ mod tests {
 
         assert_eq!(first, second, "re-upsert should reuse the activity id");
         assert_eq!(tiles, count_tiles(&conn), "stale tiles should be replaced");
+    }
+
+    #[test]
+    fn test_read_bounds_decompressed_size() {
+        use std::io::Write;
+
+        // 1MB of whitespace (valid ahead of an XML root) in a few KB of gzip.
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&vec![b' '; 1024 * 1024]).unwrap();
+        let bomb = gz.finish().unwrap();
+        assert!(bomb.len() < 32 * 1024, "{}", bomb.len());
+
+        let read_bomb = |kind| {
+            let rdr = std::io::Cursor::new(bomb.clone());
+            read_limited(rdr, kind, Compression::Gzip, 64 * 1024)
+        };
+
+        let err = read_bomb(MediaType::Fit).err().expect("should be rejected");
+        assert!(format!("{err:?}").contains("too large"), "{err:?}");
+
+        // The XML parsers wrap the read error in their own, so only check that
+        // they stop.
+        assert!(read_bomb(MediaType::Tcx).is_err());
+        assert!(read_bomb(MediaType::Gpx).is_err());
+
+        // Files under the limit are unaffected.
+        let file = File::open("tests/fixtures/activities/sample.fit").unwrap();
+        let limit = file.metadata().unwrap().len();
+        let activity = read_limited(file, MediaType::Fit, Compression::None, limit);
+        assert!(activity.unwrap().is_some());
+    }
+
+    const FIXTURES: &str = "tests/fixtures/activities";
+
+    /// `key => properties` of every stored activity. `key` is the file
+    /// key, less everything up to the last `/`.
+    fn stored_properties(db: &Database) -> HashMap<String, serde_json::Value> {
+        let conn = db.connection().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT file, json(properties) FROM activities")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .map(|(file, props)| {
+                let name = file.rsplit('/').next().unwrap().to_owned();
+                (name, serde_json::from_str(&props).unwrap())
+            })
+            .collect()
+    }
+
+    fn file_db() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::new(&dir.path().join("test.sqlite3")).unwrap();
+        (dir, db)
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(FIXTURES).join(name).canonicalize().unwrap()
+    }
+
+    const NULL: serde_json::Value = serde_json::Value::Null;
+
+    #[test]
+    fn test_import_sets_activity_type_for_every_format() {
+        let (_dir, db) = file_db();
+        import(&db, &fixture(""));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 5, "virtual activities are kept");
+
+        // FIT: from `sport` and `sub_sport`, which stay as they are.
+        let fit = &props["sample.fit"];
+        assert_eq!(fit["sport"], "cycling");
+        assert_eq!(fit["sub_sport"], "generic");
+        assert_eq!(fit["activity_type"], "cycling");
+        assert_eq!(fit["source_activity_type"], NULL);
+        assert_eq!(fit["virtual"], NULL);
+
+        // TCX: the `Sport` attribute of the <Activity>.
+        let tcx = &props["sample.tcx"];
+        assert_eq!(tcx["activity_type"], "cycling");
+        assert_eq!(tcx["source_activity_type"], "Biking");
+
+        // GPX: <type>.
+        let gpx = &props["sample.gpx"];
+        assert_eq!(gpx["activity_type"], "cycling");
+        assert_eq!(gpx["source_activity_type"], "ride");
+    }
+
+    #[test]
+    fn test_upsert_normalizes_every_source() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+        let config = db::Config::default();
+
+        let cases = [
+            // (file key, properties as the source gives them, type, original)
+            (
+                "strava:1",
+                serde_json::json!({"activity_type": "Ride", "sport_type": "MountainBikeRide"}),
+                Some("mountain_biking"),
+                Some("Ride"),
+            ),
+            (
+                "strava:2",
+                serde_json::json!({"activity_type": "Run", "sport_type": "Run"}),
+                Some("running"),
+                Some("Run"),
+            ),
+            (
+                "intervals_icu:1",
+                serde_json::json!({"activity_type": "GravelRide", "sport": "cycling"}),
+                Some("gravel_cycling"),
+                Some("GravelRide"),
+            ),
+            (
+                "garmin:1",
+                serde_json::json!({"activity_type": "road_biking", "sport": "cycling"}),
+                Some("road_cycling"),
+                Some("road_biking"),
+            ),
+            (
+                "garmin:2",
+                serde_json::json!({"activity_type": "cycling"}),
+                Some("cycling"),
+                None,
+            ),
+            (
+                "upload:walk.fit",
+                serde_json::json!({"sport": "walking", "sub_sport": "generic"}),
+                Some("walking"),
+                None,
+            ),
+            (
+                "/data/custom.gpx",
+                serde_json::json!({"activity_type": "Dog Walking"}),
+                Some("Dog Walking"),
+                None,
+            ),
+            ("/data/untyped.gpx", serde_json::json!({}), None, None),
+        ];
+
+        for (key, properties, ..) in &cases {
+            let mut activity = test_activity(vec![(13.40, 52.52), (13.41, 52.53)]);
+            activity.properties = serde_json::from_value(properties.clone()).unwrap();
+            upsert(&mut conn, key, activity, &config).unwrap();
+        }
+
+        for (key, _, activity_type, original) in cases {
+            let stored: (Option<String>, Option<String>) = conn
+                .query_row(
+                    "SELECT properties ->> 'activity_type', properties ->> 'source_activity_type' \
+                     FROM activities WHERE file = ?",
+                    params![key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                (stored.0.as_deref(), stored.1.as_deref()),
+                (activity_type, original),
+                "{key}"
+            );
+        }
+    }
+
+    fn skip_virtual() -> ImportOptions {
+        ImportOptions {
+            skip_virtual: true,
+            ..ImportOptions::default()
+        }
+    }
+
+    #[test]
+    fn test_trim_cuts_the_ends_of_the_activity_only() {
+        // About 11 m between points, northwards
+        let points: Vec<(f64, f64)> = (0..100)
+            .map(|i| (13.4, 52.5 + f64::from(i) * 0.0001))
+            .collect();
+        let activity = |lines: Vec<&[(f64, f64)]>| RawActivity {
+            title: None,
+            start_time: None,
+            tracks: MultiLineString::new(lines.into_iter().map(|l| l.to_vec().into()).collect()),
+            properties: HashMap::new(),
+            point_times: None,
+        };
+        // What is stored at the deepest level, as a total length in its units
+        let drawn = |activity: &RawActivity, trim_dist: f64| -> f64 {
+            let db = Database::memory().unwrap();
+            let mut conn = db.connection().unwrap();
+            let config = db::Config {
+                trim_dist,
+                zoom_levels: vec![16],
+                ..db::Config::default()
+            };
+            upsert(&mut conn, "a", activity.clone(), &config).unwrap();
+            let mut stmt = conn.prepare("SELECT coords FROM activity_tiles").unwrap();
+            let blobs = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0)).unwrap();
+            blobs
+                .map(|blob| {
+                    let blob = blob.unwrap();
+                    let line: Vec<_> = db::decode_line(&blob).collect();
+                    line.windows(2)
+                        .map(|p| f64::from(p[1].y) - f64::from(p[0].y))
+                        .sum::<f64>()
+                        .abs()
+                })
+                .sum()
+        };
+
+        let whole = activity(vec![&points]);
+        // Two laps which meet at a point, and a short one at each end
+        let laps = activity(vec![
+            &points[..3],
+            &points[2..50],
+            &points[49..98],
+            &points[97..],
+        ]);
+        for trim in [0.0, 100.0, 300.0] {
+            let (whole, laps) = (drawn(&whole, trim), drawn(&laps, trim));
+            assert!(whole > 0.0);
+            assert!((whole - laps).abs() < 8.0, "{trim}: {whole} {laps}");
+        }
+        assert!(drawn(&whole, 300.0) < 0.6 * drawn(&whole, 0.0));
+        // Nothing is that far from both ends
+        assert_eq!(drawn(&whole, 2000.0), 0.0);
+        assert_eq!(drawn(&laps, 2000.0), 0.0);
+    }
+
+    #[test]
+    fn test_coordinates_are_not_kept_as_properties() {
+        for key in [
+            "start_position_lat",
+            "nec_long",
+            "start_latlng",
+            "startLatitude",
+            "endLongitude",
+            "lat",
+        ] {
+            assert!(is_coordinate(key), "{key}");
+        }
+        for key in ["total_distance", "long_run", "flat", "longest_lap", "plate"] {
+            assert!(!is_coordinate(key), "{key}");
+        }
+
+        let (_dir, db) = file_db();
+        import(&db, &fixture(""));
+        for (file, properties) in stored_properties(&db) {
+            for key in properties.as_object().unwrap().keys() {
+                assert!(!is_coordinate(key), "{file}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_virtual_activities_are_kept() {
+        let (_dir, db) = file_db();
+
+        // With `--skip-virtual` they're skipped, as they always were before.
+        import_with(&db, &fixture("virtual"), &skip_virtual());
+        assert!(stored_properties(&db).is_empty());
+
+        // Nothing was stored for them, so a later run without it isn't told
+        // they're already imported, and picks them up.
+        import(&db, &fixture("virtual"));
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 2);
+
+        let fit = &props["virtual-ride.fit"];
+        assert_eq!(fit["virtual"], true);
+        assert_eq!(fit["sub_sport"], "virtual_activity");
+        assert_eq!(fit["activity_type"], "cycling");
+        assert_eq!(fit["source_activity_type"], NULL);
+
+        let gpx = &props["virtual_ride.gpx"];
+        assert_eq!(gpx["virtual"], true);
+        assert_eq!(gpx["activity_type"], "cycling");
+        assert_eq!(gpx["source_activity_type"], "VirtualRide");
+
+        // And a run with `--skip-virtual` afterwards leaves them where they
+        // are, as the files haven't changed.
+        import_with(&db, &fixture("virtual"), &skip_virtual());
+        assert_eq!(stored_properties(&db), props);
+
+        // Kept from the start, without a run which skipped them.
+        let (_dir, db) = file_db();
+        import(&db, &fixture("virtual"));
+        assert_eq!(stored_properties(&db), props);
+    }
+
+    #[test]
+    fn test_virtual_activities_are_tagged_and_others_are_not() {
+        let (_dir, db) = file_db();
+        import(&db, &fixture(""));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 5);
+        let tagged = props.values().filter(|p| p["virtual"] == true).count();
+        assert_eq!(tagged, 2);
+        assert!(props.values().all(|p| p["virtual"] != false));
+
+        let count = |filter: &str| {
+            let filter = db::ActivityFilter::new(None, None, Some(filter.parse().unwrap()));
+            db.activity_count(&filter).unwrap()
+        };
+        assert_eq!(count("virtual = true"), 2);
+        assert_eq!(count("virtual != true"), 3);
+        assert_eq!(count("activity_type = cycling"), 5);
+        assert_eq!(count("activity_type = cycling && virtual != true"), 3);
+        assert_eq!(count("source_activity_type = VirtualRide"), 1);
+    }
+
+    #[test]
+    fn test_virtual_track_in_a_multi_track_file() {
+        let path = Path::new(MULTI_TRACK).canonicalize().unwrap();
+
+        let (_dir, db) = file_db();
+        import(&db, &path);
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 4, "track 4 is the virtual one");
+        assert_eq!(props["multi_track.gpx#4"]["virtual"], true);
+        assert_eq!(props["multi_track.gpx#4"]["activity_type"], "cycling");
+        assert_eq!(props["multi_track.gpx#5"]["virtual"], NULL);
+
+        // A file which was imported with `--skip-virtual`, and had a track
+        // skipped, is read again by a run without it.
+        let (_dir, db) = file_db();
+        import_with(&db, &path, &skip_virtual());
+        assert_eq!(stored_properties(&db).len(), 3);
+        import(&db, &path);
+        assert_eq!(stored_properties(&db), props);
+
+        // `--skip-virtual` again doesn't take the activity away.
+        import_with(&db, &path, &skip_virtual());
+        assert_eq!(stored_properties(&db), props);
+    }
+
+    fn with_type(ty: &str) -> ImportOptions {
+        ImportOptions {
+            activity_type: Some(ty.to_owned()),
+            ..ImportOptions::default()
+        }
+    }
+
+    #[test]
+    fn test_activity_type_option_sets_every_format() {
+        let (_dir, db) = file_db();
+        import_with(&db, &fixture(""), &with_type("racing"));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 5);
+        assert!(props.values().all(|p| p["activity_type"] == "racing"));
+
+        // What the file said is kept: the detected type for FIT, and the
+        // file's own spelling for the others.
+        assert_eq!(props["sample.fit"]["source_activity_type"], "cycling");
+        assert_eq!(props["sample.fit"]["sport"], "cycling");
+        assert_eq!(props["sample.tcx"]["source_activity_type"], "Biking");
+        assert_eq!(props["sample.gpx"]["source_activity_type"], "ride");
+    }
+
+    #[test]
+    fn test_activity_type_option_sets_every_track() {
+        let (_dir, db) = file_db();
+        let path = Path::new(MULTI_TRACK).canonicalize().unwrap();
+        import_with(&db, &path, &with_type("Dog Walking"));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 4);
+        assert!(props.values().all(|p| p["activity_type"] == "Dog Walking"));
+
+        // Track 2 has no <type>, so there's nothing to keep for it.
+        assert_eq!(props["multi_track.gpx#2"]["source_activity_type"], NULL);
+        assert_ne!(props["multi_track.gpx"]["source_activity_type"], NULL);
+    }
+
+    #[test]
+    fn test_activity_type_option_is_normalized() {
+        let (_dir, db) = file_db();
+        import_with(
+            &db,
+            &fixture("sample.fit"),
+            &with_type("Mountain Bike Ride"),
+        );
+        import_with(&db, &fixture("sample.tcx"), &with_type("Ride"));
+
+        let props = stored_properties(&db);
+        assert_eq!(props["sample.fit"]["activity_type"], "mountain_biking");
+        assert_eq!(props["sample.fit"]["source_activity_type"], "cycling");
+
+        // The same type as the file's: still the file's spelling that's kept.
+        assert_eq!(props["sample.tcx"]["activity_type"], "cycling");
+        assert_eq!(props["sample.tcx"]["source_activity_type"], "Biking");
+    }
+
+    #[test]
+    fn test_activity_type_option_on_virtual_activities() {
+        let (_dir, db) = file_db();
+        import_with(&db, &fixture("virtual"), &with_type("racing"));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 2);
+        for p in props.values() {
+            assert_eq!(p["activity_type"], "racing");
+            assert_eq!(p["virtual"], true);
+        }
+        assert_eq!(props["virtual-ride.fit"]["source_activity_type"], "cycling");
+        assert_eq!(
+            props["virtual_ride.gpx"]["source_activity_type"],
+            "VirtualRide"
+        );
+    }
+
+    #[test]
+    fn test_activity_type_option_skips_known_files() {
+        let (_dir, db) = file_db();
+        import(&db, &fixture(""));
+        let before = stored_properties(&db);
+
+        import_with(&db, &fixture(""), &with_type("racing"));
+        assert_eq!(stored_properties(&db), before, "no silent re-import");
+    }
+
+    #[test]
+    fn test_csv_activity_type_wins_over_option() {
+        use std::io::Write;
+
+        // The CSV names files relative to itself.
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["sample.fit", "sample.gpx", "sample.tcx"] {
+            std::fs::copy(fixture(name), dir.path().join(name)).unwrap();
+        }
+        let csv_path = dir.path().join("meta.csv");
+        let mut csv = File::create(&csv_path).unwrap();
+        writeln!(csv, "filename,Activity Type,gear").unwrap();
+        writeln!(csv, "sample.fit,Gravel Ride,bike").unwrap();
+        writeln!(csv, "sample.gpx,,bike").unwrap();
+        drop(csv);
+
+        let db = Database::new(&dir.path().join("test.sqlite3")).unwrap();
+        let config = db.load_config().unwrap();
+        let prop_source = PropertySource::from_csv(&csv_path).unwrap();
+        let root = dir.path().canonicalize().unwrap();
+
+        import_path(&root, &db, &config, &prop_source, &with_type("racing")).unwrap();
+        let props = stored_properties(&db);
+
+        // The CSV row has a type: it wins, and is normalized.
+        assert_eq!(props["sample.fit"]["activity_type"], "gravel_cycling");
+        assert_eq!(props["sample.fit"]["source_activity_type"], "Gravel Ride");
+        assert_eq!(props["sample.fit"]["gear"], "bike");
+
+        // The row's type is blank, or there's no row: the option applies.
+        assert_eq!(props["sample.gpx"]["activity_type"], "racing");
+        assert_eq!(props["sample.gpx"]["gear"], "bike");
+        assert_eq!(props["sample.tcx"]["activity_type"], "racing");
+    }
+
+    #[test]
+    fn test_csv_activity_type_is_normalized() {
+        let (_dir, db) = file_db();
+        let config = db.load_config().unwrap();
+        let prop_source =
+            PropertySource::from_csv(Path::new("tests/fixtures/metadata.csv")).unwrap();
+        let root = Path::new("tests/fixtures").canonicalize().unwrap();
+
+        import_path(&root, &db, &config, &prop_source, &ImportOptions::default()).unwrap();
+        let props = stored_properties(&db);
+
+        // The CSV has `ride`, `run`, and `workout`.
+        assert_eq!(props["sample.gpx"]["activity_type"], "cycling");
+        assert_eq!(props["sample.gpx"]["source_activity_type"], "ride");
+        assert_eq!(props["sample.tcx"]["activity_type"], "running");
+        assert_eq!(props["sample.tcx"]["source_activity_type"], "run");
+        assert_eq!(props["sample.fit"]["activity_type"], "workout");
+        assert_eq!(props["sample.fit"]["source_activity_type"], NULL);
+    }
+
+    // Duplicates
+
+    type Line = Vec<(f64, f64)>;
+    type Pairs = Vec<(String, String)>;
+
+    /// A track which no other `seed` gives.
+    fn line(seed: u32) -> Line {
+        (0..20)
+            .map(|i| {
+                let i = f64::from(i);
+                let seed = f64::from(seed);
+                (13.40 + seed * 0.01 + i * 0.0004, 52.52 + i * 0.0003)
+            })
+            .collect()
+    }
+
+    /// A GPX file with one `<trk>` per line.
+    fn gpx(tracks: &[&Line]) -> String {
+        let mut xml = String::from("<gpx version=\"1.1\">\n");
+        for (n, track) in tracks.iter().enumerate() {
+            xml.push_str(&format!("<trk><name>Track {}</name><trkseg>\n", n + 1));
+            for (i, (lon, lat)) in track.iter().enumerate() {
+                xml.push_str(&format!(
+                    "<trkpt lat=\"{lat}\" lon=\"{lon}\"><time>2024-03-0{}T10:00:{i:02}Z</time></trkpt>\n",
+                    n + 1
+                ));
+            }
+            xml.push_str("</trkseg></trk>\n");
+        }
+        xml.push_str("</gpx>\n");
+        xml
+    }
+
+    /// Write a file under `dir`, and give back its key.
+    fn write(dir: &Path, name: &str, content: &str) -> String {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path.canonicalize().unwrap().to_str().unwrap().to_owned()
+    }
+
+    fn import_summary(db: &Database, path: &Path) -> ImportSummary {
+        let config = db.load_config().unwrap();
+        import_path(
+            path,
+            db,
+            &config,
+            &PropertySource::default(),
+            &ImportOptions::default(),
+        )
+        .unwrap()
+    }
+
+    fn summary(imported: u32, skipped: u32, duplicates: u32, failed: u32) -> ImportSummary {
+        ImportSummary {
+            imported,
+            skipped,
+            duplicates,
+            failed,
+            updated: 0,
+            pruned: 0,
+        }
+    }
+
+    /// `(file, duplicate_of)` of every recorded duplicate, ordered by key.
+    fn stored_duplicates(db: &Database) -> Vec<(String, String)> {
+        let conn = db.connection().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT file, duplicate_of FROM duplicate_activities ORDER BY file")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    }
+
+    fn stored_files(db: &Database) -> Vec<String> {
+        stored_activities(db).into_iter().map(|a| a.0).collect()
+    }
+
+    /// Everything dedup touches, to compare between runs.
+    fn snapshot(db: &Database) -> (Pairs, Pairs, i64) {
+        let tiles = db
+            .connection()
+            .unwrap()
+            .query_row("SELECT count(*) FROM activity_tiles", [], |r| r.get(0))
+            .unwrap();
+        (stored_activities(db), stored_duplicates(db), tiles)
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_owned(), b.to_owned())
+    }
+
+    fn same_content(of: &str) -> Upserted {
+        Upserted::Duplicate {
+            of: of.to_owned(),
+            kind: MatchKind::Exact,
+        }
+    }
+
+    fn unique(conn: &mut rusqlite::Connection, key: &str, track: &Line) -> Upserted {
+        upsert_unique(
+            conn,
+            key,
+            test_activity(track.clone()),
+            &db::Config::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn test_upsert_stores_content_hash() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+        let hash = |conn: &rusqlite::Connection, key: &str| -> Option<String> {
+            conn.query_row(
+                "SELECT content_hash FROM activities WHERE file = ?",
+                params![key],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+
+        let expected = dedup::content_hash(&test_activity(line(1)).tracks);
+        assert!(expected.is_some());
+
+        upsert(
+            &mut conn,
+            "a",
+            test_activity(line(1)),
+            &db::Config::default(),
+        )
+        .unwrap();
+        assert_eq!(hash(&conn, "a"), expected);
+
+        // Trimming and other zoom levels change the tiles, not the hash.
+        let trimmed = db::Config {
+            trim_dist: 200.0,
+            zoom_levels: vec![4, 12],
+            tile_extent: 1024,
+            ..db::Config::default()
+        };
+        upsert(&mut conn, "b", test_activity(line(1)), &trimmed).unwrap();
+        assert_eq!(hash(&conn, "b"), expected);
+
+        // Replacing an activity replaces its hash.
+        upsert(
+            &mut conn,
+            "a",
+            test_activity(line(2)),
+            &db::Config::default(),
+        )
+        .unwrap();
+        assert_ne!(hash(&conn, "a"), expected);
+
+        // Nothing to hash.
+        upsert(
+            &mut conn,
+            "c",
+            test_activity(vec![(13.4, 52.5)]),
+            &db::Config::default(),
+        )
+        .unwrap();
+        assert_eq!(hash(&conn, "c"), None);
+    }
+
+    #[test]
+    fn test_upsert_unique_from_many_connections_at_once() {
+        let (_dir, db) = file_db();
+
+        // The same activity under eight names, each from its own connection
+        // and all at the same moment, several times over.
+        for round in 0..10 {
+            let barrier = std::sync::Barrier::new(8);
+            let results: Vec<Result<Upserted>> = std::thread::scope(|scope| {
+                let writers: Vec<_> = (0..8)
+                    .map(|i| {
+                        let (db, barrier) = (&db, &barrier);
+                        scope.spawn(move || {
+                            let mut conn = db.connection()?;
+                            barrier.wait();
+                            upsert_unique(
+                                &mut conn,
+                                &format!("upload:{round}-{i}.gpx"),
+                                test_activity(line(round)),
+                                &db::Config::default(),
+                            )
+                        })
+                    })
+                    .collect();
+                writers.into_iter().map(|w| w.join().unwrap()).collect()
+            });
+
+            let mut stored = 0;
+            for result in results {
+                match result.expect("no writer should fail") {
+                    Upserted::Stored(_) => stored += 1,
+                    Upserted::Duplicate { .. } => {}
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            assert_eq!(stored, 1, "round {round}");
+        }
+
+        assert_eq!(stored_files(&db).len(), 10);
+        assert_eq!(stored_duplicates(&db).len(), 70);
+    }
+
+    #[test]
+    fn test_upsert_unique_skips_other_keys_only() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+
+        let Upserted::Stored(id) = unique(&mut conn, "upload:a.gpx", &line(1)) else {
+            panic!("first copy should be stored");
+        };
+
+        // The same key again is replaced in place, as before.
+        assert_eq!(
+            unique(&mut conn, "upload:a.gpx", &line(1)),
+            Upserted::Stored(id)
+        );
+        assert!(stored_duplicates(&db).is_empty());
+
+        // Another key with the same points is not stored.
+        assert_eq!(
+            unique(&mut conn, "upload:b.gpx", &line(1)),
+            same_content("upload:a.gpx")
+        );
+        assert_eq!(
+            unique(&mut conn, "garmin:1", &line(1)),
+            same_content("upload:a.gpx")
+        );
+        assert_eq!(stored_files(&db), ["upload:a.gpx"]);
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair("garmin:1", "upload:a.gpx"),
+                pair("upload:b.gpx", "upload:a.gpx")
+            ]
+        );
+
+        // And again: still one row each.
+        unique(&mut conn, "upload:b.gpx", &line(1));
+        assert_eq!(stored_duplicates(&db).len(), 2);
+
+        // Different points are a different activity.
+        assert!(matches!(
+            unique(&mut conn, "upload:c.gpx", &line(2)),
+            Upserted::Stored(_)
+        ));
+
+        // Both count as imported.
+        let known = known_files(&conn).unwrap();
+        for key in ["upload:a.gpx", "upload:b.gpx", "upload:c.gpx", "garmin:1"] {
+            assert!(known.contains(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn test_upsert_unique_ignores_activities_without_a_hash() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+
+        // One point, or one place: nothing to compare, so both are kept.
+        let still: Line = vec![(13.4, 52.5); 30];
+        assert!(matches!(
+            unique(&mut conn, "a", &still),
+            Upserted::Stored(_)
+        ));
+        assert!(matches!(
+            unique(&mut conn, "b", &still),
+            Upserted::Stored(_)
+        ));
+        assert!(matches!(
+            unique(&mut conn, "c", &vec![]),
+            Upserted::Stored(_)
+        ));
+        assert!(matches!(
+            unique(&mut conn, "d", &vec![]),
+            Upserted::Stored(_)
+        ));
+        assert_eq!(stored_files(&db).len(), 4);
+        assert!(stored_duplicates(&db).is_empty());
+    }
+
+    #[test]
+    fn test_upsert_unique_when_a_key_changes_content() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+
+        unique(&mut conn, "a", &line(1));
+        unique(&mut conn, "b", &line(1));
+        unique(&mut conn, "c", &line(1));
+        assert_eq!(stored_duplicates(&db), [pair("b", "a"), pair("c", "a")]);
+
+        // `a` is replaced by something else. `b` and `c` aren't copies of it
+        // anymore, so they're forgotten, and import the next time.
+        assert!(matches!(
+            unique(&mut conn, "a", &line(2)),
+            Upserted::Stored(_)
+        ));
+        assert!(stored_duplicates(&db).is_empty());
+        assert!(!known_files(&conn).unwrap().contains("b"));
+
+        assert!(matches!(
+            unique(&mut conn, "b", &line(1)),
+            Upserted::Stored(_)
+        ));
+        assert_eq!(unique(&mut conn, "c", &line(1)), same_content("b"));
+
+        // A key which was a duplicate, and now has content of its own.
+        assert!(matches!(
+            unique(&mut conn, "c", &line(3)),
+            Upserted::Stored(_)
+        ));
+        assert_eq!(stored_files(&db), ["a", "b", "c"]);
+        assert!(stored_duplicates(&db).is_empty());
+
+        // A stored key whose new content is what another key holds: the old
+        // activity goes, along with its tiles, rather than staying as a
+        // stale copy.
+        unique(&mut conn, "d", &line(3));
+        assert_eq!(stored_duplicates(&db), [pair("d", "c")]);
+        assert_eq!(unique(&mut conn, "c", &line(2)), same_content("a"));
+        assert_eq!(stored_files(&db), ["a", "b"]);
+        assert_eq!(stored_duplicates(&db), [pair("c", "a")]);
+
+        let orphans: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM activity_tiles \
+                 WHERE activity_id NOT IN (SELECT id FROM activities)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn test_import_same_file_at_two_paths() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let a = write(&root, "2024/ride.gpx", &gpx(&[&line(1)]));
+        let b = write(&root, "backup/ride.gpx", &gpx(&[&line(1)]));
+        let c = write(&root, "other.gpx", &gpx(&[&line(2)]));
+
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 1, 0));
+        assert_eq!(stored_files(&db), [a.clone(), c.clone()]);
+        assert_eq!(stored_duplicates(&db), [pair(&b, &a)]);
+
+        // Again, and again: all three are known, and none is read.
+        let first = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 3, 0, 0));
+            assert_eq!(snapshot(&db), first);
+        }
+
+        // Each on its own, too.
+        assert_eq!(
+            import_summary(&db, &root.join("backup/ride.gpx")),
+            summary(0, 1, 0, 0)
+        );
+        assert_eq!(snapshot(&db), first);
+    }
+
+    #[test]
+    fn test_import_renamed_copy_in_a_later_run() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let original = write(&root, "ride.gpx", &gpx(&[&line(1)]));
+        assert_eq!(import_summary(&db, &root), summary(1, 0, 0, 0));
+        let first = stored_activities(&db);
+
+        // The copy sorts first, and the text of the file differs. What's
+        // stored already stays, untouched.
+        let renamed = gpx(&[&line(1)]).replace("Track 1", "Renamed");
+        let copy = write(&root, "a-copy.gpx", &renamed);
+        assert_eq!(import_summary(&db, &root), summary(0, 1, 1, 0));
+        assert_eq!(stored_activities(&db), first);
+        assert_eq!(stored_duplicates(&db), [pair(&copy, &original)]);
+
+        let snap = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 2, 0, 0));
+            assert_eq!(snapshot(&db), snap);
+        }
+    }
+
+    #[test]
+    fn test_import_identical_new_files_is_deterministic() {
+        // Files are read in parallel and arrive at the writer in any order.
+        // Whichever does, the same one is kept.
+        for round in 0..10 {
+            let (dir, db) = file_db();
+            let root = dir.path().join("in");
+            let mut keys = vec![];
+            for n in 0..12 {
+                keys.push(write(
+                    &root,
+                    &format!("d{}/copy-{n:02}.gpx", n % 3),
+                    &gpx(&[&line(1)]),
+                ));
+            }
+            keys.sort();
+            let other = write(&root, "zz.gpx", &gpx(&[&line(2)]));
+
+            assert_eq!(import_summary(&db, &root), summary(2, 0, 11, 0), "{round}");
+            assert_eq!(stored_files(&db), [keys[0].clone(), other]);
+
+            let expected: Vec<_> = keys[1..].iter().map(|k| pair(k, &keys[0])).collect();
+            assert_eq!(stored_duplicates(&db), expected);
+
+            let tiled: i64 = db
+                .connection()
+                .unwrap()
+                .query_row(
+                    "SELECT count(DISTINCT activity_id) FROM activity_tiles",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(tiled, 2, "no tiles left from displaced copies");
+        }
+    }
+
+    #[test]
+    fn test_import_identical_tracks_in_one_file() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let (a, b) = (line(1), line(2));
+        let key = write(&root, "all.gpx", &gpx(&[&a, &b, &a, &a, &b]));
+
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 3, 0));
+        assert_eq!(stored_files(&db), [key.clone(), format!("{key}#2")]);
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair(&format!("{key}#3"), &key),
+                pair(&format!("{key}#4"), &key),
+                pair(&format!("{key}#5"), &format!("{key}#2")),
+            ]
+        );
+
+        let first = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 1, 0, 0));
+            assert_eq!(snapshot(&db), first);
+        }
+    }
+
+    #[test]
+    fn test_import_same_track_in_two_multi_track_files() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let (a, b, c, d) = (line(1), line(2), line(3), line(4));
+        let one = write(&root, "one.gpx", &gpx(&[&a, &b, &c]));
+        let two = write(&root, "two.gpx", &gpx(&[&d, &b, &a]));
+
+        assert_eq!(import_summary(&db, &root), summary(4, 0, 2, 0));
+        assert_eq!(
+            stored_files(&db),
+            [
+                one.clone(),
+                format!("{one}#2"),
+                format!("{one}#3"),
+                two.clone()
+            ]
+        );
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair(&format!("{two}#2"), &format!("{one}#2")),
+                pair(&format!("{two}#3"), &one),
+            ]
+        );
+
+        let first = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 2, 0, 0));
+            assert_eq!(snapshot(&db), first);
+        }
+    }
+
+    #[test]
+    fn test_reimport_file_whose_first_track_is_a_duplicate() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let (a, b, c) = (line(1), line(2), line(3));
+
+        let single = write(&root, "single.gpx", &gpx(&[&a]));
+        assert_eq!(import_summary(&db, &root), summary(1, 0, 0, 0));
+
+        // The first track is what marks a multi-track file as imported, and
+        // here it's a duplicate, as is the last.
+        let multi = write(&root, "multi.gpx", &gpx(&[&a, &b, &c, &a]));
+        assert_eq!(import_summary(&db, &root), summary(2, 1, 2, 0));
+        assert_eq!(
+            stored_files(&db),
+            [format!("{multi}#2"), format!("{multi}#3"), single.clone()]
+        );
+        assert_eq!(
+            stored_duplicates(&db),
+            [pair(&multi, &single), pair(&format!("{multi}#4"), &single)]
+        );
+        assert!(
+            known_files(&db.connection().unwrap())
+                .unwrap()
+                .contains(&multi)
+        );
+
+        // The file counts as imported: it's skipped whole, three times over.
+        let first = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 2, 0, 0));
+            assert_eq!(snapshot(&db), first);
+        }
+
+        // A file which has changed is read again, and what it holds now
+        // replaces all of what was stored for it.
+        std::fs::write(root.join("multi.gpx"), gpx(&[&line(7), &line(8)])).unwrap();
+        assert_eq!(
+            import_summary(&db, &root),
+            ImportSummary {
+                imported: 1,
+                updated: 1,
+                ..summary(0, 1, 0, 0)
+            }
+        );
+        assert_eq!(
+            stored_files(&db),
+            [multi.clone(), format!("{multi}#2"), single.clone()]
+        );
+        assert!(stored_duplicates(&db).is_empty());
+    }
+
+    #[test]
+    fn test_interrupted_import_with_duplicate_tracks_resumes() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        let (a, b, c) = (line(1), line(2), line(3));
+        let single = write(&root, "single.gpx", &gpx(&[&a, &c]));
+        let multi = write(&root, "multi.gpx", &gpx(&[&a, &b, &c]));
+
+        import_summary(&db, &root.join("single.gpx"));
+        assert_eq!(import_summary(&db, &root), summary(1, 1, 2, 0));
+        let first = snapshot(&db);
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair(&multi, &single),
+                pair(&format!("{multi}#3"), &format!("{single}#2"))
+            ]
+        );
+
+        // As if the import stopped before the first track, which is always
+        // written last, was recorded.
+        db.connection()
+            .unwrap()
+            .execute(
+                "DELETE FROM duplicate_activities WHERE file = ?",
+                params![multi],
+            )
+            .unwrap();
+
+        // The file is read again, all of it, and comes out as it was.
+        assert_eq!(
+            import_summary(&db, &root),
+            ImportSummary {
+                updated: 1,
+                ..summary(0, 1, 2, 0)
+            }
+        );
+        let second = snapshot(&db);
+        let files = |pairs: &Pairs| pairs.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+        assert_eq!(files(&first.0), files(&second.0));
+        assert_eq!(first.1, second.1);
+        assert_eq!(first.2, second.2);
+
+        assert_eq!(import_summary(&db, &root), summary(0, 2, 0, 0));
+    }
+
+    #[test]
+    fn test_activity_type_option_with_duplicates() {
+        let (dir, db) = file_db();
+        let root = dir.path().join("in");
+        write(&root, "ride.gpx", &gpx(&[&line(1)]));
+        import_with(&db, &root, &with_type("cycling"));
+
+        // A duplicate isn't stored, so the type given for this run has
+        // nothing to apply to. The activity it duplicates keeps its own.
+        let copy = write(&root, "walks/walk.gpx", &gpx(&[&line(1)]));
+        write(&root, "walks/new.gpx", &gpx(&[&line(2)]));
+        let config = db.load_config().unwrap();
+        let result = import_path(
+            &root.join("walks"),
+            &db,
+            &config,
+            &PropertySource::default(),
+            &with_type("Dog Walking"),
+        )
+        .unwrap();
+        assert_eq!(result, summary(1, 0, 1, 0));
+
+        let props = stored_properties(&db);
+        assert_eq!(props.len(), 2);
+        assert_eq!(props["ride.gpx"]["activity_type"], "cycling");
+        assert_eq!(props["new.gpx"]["activity_type"], "Dog Walking");
+        assert_eq!(stored_duplicates(&db)[0].0, copy);
+
+        // Nor on a later run, where it's skipped as already imported.
+        import_with(&db, &root, &with_type("hiking"));
+        assert_eq!(stored_properties(&db), props);
+    }
+
+    #[test]
+    fn test_known_files_keeps_garmin_mapping() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+
+        let mut via_intervals = test_activity(line(1));
+        via_intervals.properties = serde_json::from_value(serde_json::json!({
+            "source": "GARMIN_CONNECT",
+            "external_id": "555",
+        }))
+        .unwrap();
+        upsert_unique(
+            &mut conn,
+            "intervals_icu:i1",
+            via_intervals,
+            &db::Config::default(),
+        )
+        .unwrap();
+
+        // The same file again, straight from Garmin under an id which the
+        // mapping doesn't know: caught by content instead.
+        assert_eq!(
+            unique(&mut conn, "garmin:777", &line(1)),
+            same_content("intervals_icu:i1")
+        );
+
+        let known = known_files(&conn).unwrap();
+        assert!(known.contains("intervals_icu:i1"));
+        assert!(known.contains("garmin:555"), "mapped via external_id");
+        assert!(known.contains("garmin:777"), "recorded as a duplicate");
+    }
+
+    // Fuzzy duplicates
+
+    const T0: i64 = 1_700_000_000;
+
+    /// A loop of about 4 km, one point a second for ten minutes.
+    fn ride(seed: u32) -> Line {
+        (0..600)
+            .map(|i| {
+                let angle = f64::from(i) / 600.0 * std::f64::consts::TAU;
+                let lon = 13.4 + f64::from(seed) * 0.1 + 0.009 * angle.cos();
+                (lon, 52.5 + 0.0055 * angle.sin())
+            })
+            .collect()
+    }
+
+    /// The same route as a GPS would record it on another pass: each point
+    /// a meter or so off.
+    fn jitter(line: &Line, seed: u32) -> Line {
+        line.iter()
+            .enumerate()
+            .map(|(i, (x, y))| {
+                let n = (i as u32)
+                    .wrapping_mul(2_654_435_761)
+                    .wrapping_add(seed * 97)
+                    % 21;
+                (
+                    x + (f64::from(n) - 10.0) * 1e-6,
+                    y - (f64::from(n) - 10.0) * 1e-6,
+                )
+            })
+            .collect()
+    }
+
+    /// The points with the times they were recorded at, `None` for a point
+    /// which was dropped.
+    fn timed_track(points: &[Option<(f64, f64)>], first_time: i64) -> String {
+        let mut xml = String::from("<trk><trkseg>\n");
+        for (i, point) in points.iter().enumerate() {
+            let Some((lon, lat)) = point else { continue };
+            let time = OffsetDateTime::from_unix_timestamp(first_time + i as i64)
+                .unwrap()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap();
+            xml.push_str(&format!(
+                "<trkpt lat=\"{lat:.8}\" lon=\"{lon:.8}\"><time>{time}</time></trkpt>\n"
+            ));
+        }
+        xml.push_str("</trkseg></trk>\n");
+        xml
+    }
+
+    fn timed_gpx(line: &Line, first_time: i64) -> String {
+        let points: Vec<_> = line.iter().copied().map(Some).collect();
+        format!("<gpx>{}</gpx>", timed_track(&points, first_time))
+    }
+
+    /// The track as another program would export it: every coordinate a
+    /// hair off, a point missing here and there, the times as they were.
+    fn exported_track(line: &Line, first_time: i64) -> String {
+        let points: Vec<_> = line
+            .iter()
+            .enumerate()
+            .map(|(i, (x, y))| {
+                (i == 0 || i % 37 != 0).then_some((x * (1.0 + 4.7e-10), y * (1.0 + 4.7e-10)))
+            })
+            .collect();
+        timed_track(&points, first_time)
+    }
+
+    fn exported_gpx(line: &Line, first_time: i64) -> String {
+        format!("<gpx>{}</gpx>", exported_track(line, first_time))
+    }
+
+    /// A new database has fuzzy duplicates skipped.
+    fn fuzzy_duplicates_db() -> (tempfile::TempDir, Database) {
+        let (dir, db) = file_db();
+        assert!(db.load_config().unwrap().fuzzy_duplicates);
+        (dir, db)
+    }
+
+    /// One with that turned off.
+    fn exact_duplicates_db() -> (tempfile::TempDir, Database) {
+        let (dir, db) = file_db();
+        let mut config = db.load_config().unwrap();
+        config.fuzzy_duplicates = false;
+        db.save_config(&config).unwrap();
+        (dir, db)
+    }
+
+    fn duplicate_kinds(db: &Database) -> Vec<String> {
+        db.duplicate_info()
+            .unwrap()
+            .into_iter()
+            .map(|d| d.kind)
+            .collect()
+    }
+
+    #[test]
+    fn test_fuzzy_duplicates_are_kept_when_turned_off() {
+        let (dir, db) = exact_duplicates_db();
+        let root = dir.path().join("in");
+        write(&root, "ride.gpx", &timed_gpx(&ride(0), T0));
+        write(&root, "export.gpx", &exported_gpx(&ride(0), T0));
+
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 0, 0));
+        assert!(stored_duplicates(&db).is_empty());
+
+        // Both have a signature all the same, for the day it's turned on.
+        let signatures: i64 = db
+            .connection()
+            .unwrap()
+            .query_row("SELECT count(track_signature) FROM activities", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(signatures, 2);
+    }
+
+    #[test]
+    fn test_import_skips_fuzzy_duplicates() {
+        let (dir, db) = fuzzy_duplicates_db();
+        let root = dir.path().join("in");
+        let original = write(&root, "fit/ride.gpx", &timed_gpx(&ride(0), T0));
+        let other = write(&root, "fit/other.gpx", &timed_gpx(&ride(1), T0 + 5000));
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 0, 0));
+        let first = stored_activities(&db);
+
+        // The export of one of them, among activities which only look like it.
+        let mut reversed = ride(0);
+        reversed.reverse();
+        reversed.rotate_right(1);
+
+        let export = write(&root, "gpx/export.gpx", &exported_gpx(&ride(0), T0));
+        let near_misses = [
+            // The same route the next day, and an hour later. (With the very
+            // same points they'd be copies, whatever the time.)
+            write(
+                &root,
+                "gpx/next-day.gpx",
+                &timed_gpx(&jitter(&ride(0), 1), T0 + 86_400),
+            ),
+            write(
+                &root,
+                "gpx/later.gpx",
+                &timed_gpx(&jitter(&ride(0), 2), T0 + 3600),
+            ),
+            // Started three seconds later.
+            write(
+                &root,
+                "gpx/late-start.gpx",
+                &timed_gpx(&jitter(&ride(0), 3), T0 + 3),
+            ),
+            // Trimmed at the start, and at the end.
+            write(
+                &root,
+                "gpx/trimmed-start.gpx",
+                &timed_gpx(&ride(0)[60..].to_vec(), T0 + 60),
+            ),
+            write(
+                &root,
+                "gpx/trimmed-end.gpx",
+                &timed_gpx(&ride(0)[..540].to_vec(), T0),
+            ),
+            // Another ride from the same place at the same moment.
+            write(&root, "gpx/reversed.gpx", &timed_gpx(&reversed, T0)),
+            // The same moment, somewhere else.
+            write(&root, "gpx/elsewhere.gpx", &timed_gpx(&ride(2), T0)),
+        ];
+
+        assert_eq!(import_summary(&db, &root), summary(7, 2, 1, 0));
+        assert_eq!(stored_duplicates(&db), [pair(&export, &original)]);
+        assert_eq!(duplicate_kinds(&db), ["fuzzy"]);
+
+        let files = stored_files(&db);
+        assert_eq!(files.len(), 9);
+        assert!(files.contains(&other));
+        for key in &near_misses {
+            assert!(files.contains(key), "{key}");
+        }
+        for row in &first {
+            assert!(stored_activities(&db).contains(row), "untouched");
+        }
+
+        let snap = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 10, 0, 0));
+            assert_eq!(snapshot(&db), snap);
+        }
+    }
+
+    #[test]
+    fn test_fuzzy_duplicates_in_one_run_are_deterministic() {
+        for round in 0..5 {
+            let (dir, db) = fuzzy_duplicates_db();
+            let root = dir.path().join("in");
+            let export = write(&root, "a-export.gpx", &exported_gpx(&ride(0), T0));
+            let original = write(&root, "b-original.gpx", &timed_gpx(&ride(0), T0));
+            let copy = write(&root, "c-copy.gpx", &timed_gpx(&ride(0), T0));
+
+            // The key which sorts first is kept, whichever arrived first.
+            assert_eq!(import_summary(&db, &root), summary(1, 0, 2, 0), "{round}");
+            assert_eq!(stored_files(&db), std::slice::from_ref(&export));
+            assert_eq!(
+                stored_duplicates(&db),
+                [pair(&original, &export), pair(&copy, &export)]
+            );
+        }
+    }
+
+    #[test]
+    fn test_fuzzy_duplicates_turned_on_later() {
+        let (dir, db) = exact_duplicates_db();
+        let root = dir.path().join("in");
+        let original = write(&root, "ride.gpx", &timed_gpx(&ride(0), T0));
+        let export = write(&root, "export.gpx", &exported_gpx(&ride(0), T0));
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 0, 0));
+
+        let mut config = db.load_config().unwrap();
+        config.fuzzy_duplicates = true;
+        db.save_config(&config).unwrap();
+
+        // What's stored stays stored. Only new imports are checked, against
+        // the oldest match.
+        assert_eq!(import_summary(&db, &root), summary(0, 2, 0, 0));
+        assert_eq!(stored_files(&db).len(), 2);
+
+        let (first, _) = {
+            let conn = db.connection().unwrap();
+            conn.query_row(
+                "SELECT file, id FROM activities ORDER BY id LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+        assert!([&original, &export].contains(&&first));
+
+        let mut fewer = ride(0);
+        fewer.remove(250);
+        let again = write(&root, "export-again.gpx", &exported_gpx(&fewer, T0));
+        assert_eq!(import_summary(&db, &root), summary(0, 2, 1, 0));
+        assert_eq!(stored_duplicates(&db), [pair(&again, &first)]);
+
+        // And off again: the next one is kept, and so is the one which
+        // was skipped while it was on.
+        config.fuzzy_duplicates = false;
+        db.save_config(&config).unwrap();
+        fewer.remove(200);
+        write(&root, "export-once-more.gpx", &exported_gpx(&fewer, T0));
+        assert_eq!(import_summary(&db, &root), summary(2, 2, 0, 0));
+        assert!(stored_duplicates(&db).is_empty());
+        assert!(stored_files(&db).contains(&again));
+    }
+
+    #[test]
+    fn test_no_fuzzy_duplicates_without_timestamps() {
+        let (dir, db) = fuzzy_duplicates_db();
+        let root = dir.path().join("in");
+
+        // Nothing says these two were recorded at the same time.
+        let untimed = |line: &Line| {
+            let mut xml = String::from("<gpx><trk><trkseg>");
+            for (lon, lat) in line {
+                xml.push_str(&format!("<trkpt lat=\"{lat}\" lon=\"{lon}\"></trkpt>"));
+            }
+            xml.push_str("</trkseg></trk></gpx>");
+            xml
+        };
+        let mut shifted = ride(0);
+        shifted[300].0 += 0.00001;
+
+        write(&root, "a.gpx", &untimed(&ride(0)));
+        write(&root, "b.gpx", &untimed(&shifted));
+        assert_eq!(import_summary(&db, &root), summary(2, 0, 0, 0));
+
+        // An exact copy is still an exact copy.
+        write(&root, "c.gpx", &untimed(&ride(0)));
+        assert_eq!(import_summary(&db, &root), summary(0, 2, 1, 0));
+        assert_eq!(duplicate_kinds(&db), ["exact"]);
+    }
+
+    #[test]
+    fn test_multi_track_export_of_stored_activities() {
+        // The case this is for: activities imported one file each, then a
+        // single export holding all of them and a few more.
+        let (dir, db) = fuzzy_duplicates_db();
+        let root = dir.path().join("in");
+        let mut keys = vec![];
+        for n in 0..4 {
+            let name = format!("fit/ride-{n}.gpx");
+            keys.push(write(
+                &root,
+                &name,
+                &timed_gpx(&ride(n), T0 + i64::from(n) * 5000),
+            ));
+        }
+        assert_eq!(import_summary(&db, &root), summary(4, 0, 0, 0));
+
+        let mut export = String::from("<gpx>");
+        for n in 0..6 {
+            export.push_str(&exported_track(&ride(n), T0 + i64::from(n) * 5000));
+        }
+        export.push_str("</gpx>");
+        let all = write(&root, "export/all.gpx", &export);
+
+        assert_eq!(import_summary(&db, &root), summary(2, 4, 4, 0));
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair(&all, &keys[0]),
+                pair(&format!("{all}#2"), &keys[1]),
+                pair(&format!("{all}#3"), &keys[2]),
+                pair(&format!("{all}#4"), &keys[3]),
+            ]
+        );
+        assert!(stored_files(&db).contains(&format!("{all}#5")));
+        assert!(stored_files(&db).contains(&format!("{all}#6")));
+
+        // The first track was a duplicate, and the file still counts as
+        // imported.
+        let snap = snapshot(&db);
+        for _ in 0..3 {
+            assert_eq!(import_summary(&db, &root), summary(0, 5, 0, 0));
+            assert_eq!(snapshot(&db), snap);
+        }
+    }
+
+    #[test]
+    fn test_upsert_unique_fuzzy_duplicate_from_another_source() {
+        let db = Database::memory().unwrap();
+        let mut conn = db.connection().unwrap();
+        let near = db::Config {
+            fuzzy_duplicates: true,
+            ..db::Config::default()
+        };
+
+        let timed = |line: Line, times: Option<(i64, i64)>| RawActivity {
+            point_times: times,
+            ..test_activity(line)
+        };
+        // The ride as re-exported, less the point at `missing`, so that
+        // no two of these are copies of each other.
+        let copy = |missing: usize, times: Option<(i64, i64)>| {
+            let mut moved = ride(0);
+            moved.remove(missing);
+            for point in moved.iter_mut() {
+                point.0 *= 1.0 + 4.7e-10;
+            }
+            timed(moved, times)
+        };
+        let times = Some((T0, T0 + 599));
+
+        let stored = timed(ride(0), times);
+        upsert_unique(&mut conn, "garmin:1", stored, &near).unwrap();
+
+        // The same key again is replaced in place, as ever.
+        assert!(matches!(
+            upsert_unique(&mut conn, "garmin:1", copy(400, times), &near).unwrap(),
+            Upserted::Stored(_)
+        ));
+
+        // Another key is skipped, if that's turned on.
+        let near_of = |of: &str| Upserted::Duplicate {
+            of: of.to_owned(),
+            kind: MatchKind::Fuzzy,
+        };
+        assert_eq!(
+            upsert_unique(&mut conn, "upload:b.gpx", copy(300, times), &near).unwrap(),
+            near_of("garmin:1")
+        );
+        let off = db::Config {
+            fuzzy_duplicates: false,
+            ..db::Config::default()
+        };
+        assert!(matches!(
+            upsert_unique(&mut conn, "upload:a.gpx", copy(200, times), &off).unwrap(),
+            Upserted::Stored(_)
+        ));
+
+        // Without times, as in a planned route, there's no telling.
+        assert!(matches!(
+            upsert_unique(&mut conn, "strava:9", copy(500, None), &near).unwrap(),
+            Upserted::Stored(_)
+        ));
+        assert_eq!(stored_files(&db), ["garmin:1", "strava:9", "upload:a.gpx"]);
+
+        // Two stored activities which are near each other, from when it was
+        // off. Importing one of them again finds the other, and leaves that
+        // as the only copy.
+        assert_eq!(
+            upsert_unique(&mut conn, "upload:a.gpx", copy(200, times), &near).unwrap(),
+            near_of("garmin:1")
+        );
+        assert_eq!(stored_files(&db), ["garmin:1", "strava:9"]);
+        assert_eq!(
+            stored_duplicates(&db),
+            [
+                pair("upload:a.gpx", "garmin:1"),
+                pair("upload:b.gpx", "garmin:1")
+            ]
+        );
     }
 }

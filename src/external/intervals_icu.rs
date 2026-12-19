@@ -8,12 +8,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::{Date, OffsetDateTime};
 
-use crate::activity::{self, RawActivity};
+use crate::activity::{self, RawActivity, Upserted};
 use crate::date::YYYY_MM_DD;
 use crate::db::{self, Database};
-use crate::external::{check_status, unwrap_response};
+use crate::external::{
+    FetchSummary, base_url, check_status, http_client, read_body, unwrap_response,
+};
 
 const BASE_URL: &str = "https://intervals.icu/api/v1";
+
+/// Overrides [`BASE_URL`], for tests.
+const BASE_URL_ENV: &str = "INDUCTION_INTERVALS_ICU_URL";
 
 /// HTTP Basic auth username
 const AUTH_USER_KEY: &str = "API_KEY";
@@ -21,6 +26,7 @@ const AUTH_USER_KEY: &str = "API_KEY";
 #[derive(Clone)]
 pub struct IntervalsIcuAuth {
     api_key: String,
+    base_url: String,
 }
 
 impl IntervalsIcuAuth {
@@ -29,7 +35,10 @@ impl IntervalsIcuAuth {
             .ok()
             .filter(|it| !it.is_empty())?;
 
-        Some(Self { api_key })
+        Some(Self {
+            api_key,
+            base_url: base_url(BASE_URL_ENV, BASE_URL),
+        })
     }
 }
 
@@ -42,6 +51,7 @@ pub struct ActivityRef {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+// Some fields are only named so that they aren't stored: see below.
 #[allow(dead_code)]
 pub struct IntervalsIcuActivity {
     #[serde(skip_serializing)]
@@ -95,6 +105,8 @@ struct ActivityGear {
 }
 
 impl IntervalsIcuActivity {
+    /// On a trainer, or a virtual type. It's still imported, if its file
+    /// has positions, with `virtual: true`.
     fn is_virtual(&self) -> bool {
         self.trainer == Some(true)
             || self
@@ -116,23 +128,34 @@ impl IntervalsIcuActivity {
             map.insert("gear_id".to_string(), Value::String(gear.id.clone()));
         }
 
+        // A virtual type is marked when the activity is stored. A ride on a
+        // trainer needn't have one, so it's marked here.
+        if self.is_virtual() {
+            map.insert(crate::activity_type::VIRTUAL.to_string(), Value::Bool(true));
+        }
+
         // Drop nested and null properties which won't be useful for filtering.
-        map.into_iter()
+        let mut map = map
+            .into_iter()
             .filter(|(_, v)| !(v.is_null() || v.is_array() || v.is_object()))
-            .collect()
+            .collect();
+        crate::activity::drop_coordinates(&mut map);
+        map
     }
 }
 
 pub struct IntervalsIcuClient {
     http: reqwest::Client,
     api_key: String,
+    base_url: String,
 }
 
 impl IntervalsIcuClient {
     pub fn new(auth: &IntervalsIcuAuth) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: http_client(),
             api_key: auth.api_key.clone(),
+            base_url: auth.base_url.clone(),
         }
     }
 
@@ -142,7 +165,7 @@ impl IntervalsIcuClient {
 
         let res = self
             .http
-            .get(format!("{BASE_URL}/athlete/0/activities"))
+            .get(format!("{}/athlete/0/activities", self.base_url))
             .basic_auth(AUTH_USER_KEY, Some(&self.api_key))
             .query(&[
                 ("oldest", oldest.as_str()),
@@ -158,7 +181,7 @@ impl IntervalsIcuClient {
     pub async fn get_activity_metadata(&self, id: &str) -> Result<IntervalsIcuActivity> {
         let res = self
             .http
-            .get(format!("{BASE_URL}/activity/{id}"))
+            .get(format!("{}/activity/{id}", self.base_url))
             .basic_auth(AUTH_USER_KEY, Some(&self.api_key))
             .send()
             .await?;
@@ -170,7 +193,7 @@ impl IntervalsIcuClient {
     pub async fn download_file(&self, id: &str) -> Result<(String, Vec<u8>)> {
         let res = self
             .http
-            .get(format!("{BASE_URL}/activity/{id}/file"))
+            .get(format!("{}/activity/{id}/file", self.base_url))
             .basic_auth(AUTH_USER_KEY, Some(&self.api_key))
             .send()
             .await?;
@@ -184,7 +207,7 @@ impl IntervalsIcuClient {
             .and_then(content_disposition_filename)
             .ok_or_else(|| anyhow!("no filename in Content-Disposition for activity {id}"))?;
 
-        let bytes = res.bytes().await?.to_vec();
+        let bytes = read_body(res, activity::MAX_ACTIVITY_BYTES as usize).await?;
         Ok((filename, bytes))
     }
 }
@@ -200,13 +223,16 @@ fn content_disposition_filename(value: &str) -> Option<String> {
 }
 
 impl IntervalsIcuClient {
-    /// Poll intervals.icu and ingest any new activities. Returns the number added.
+    /// Poll intervals.icu and ingest any new activities.
+    ///
+    /// An activity which can't be had doesn't stop the others. It's counted
+    /// in the summary instead.
     pub async fn fetch(
         &self,
         db: &Database,
         db_config: &db::Config,
         lookback_days: u32,
-    ) -> Result<usize> {
+    ) -> Result<FetchSummary> {
         let refs = self
             .list_activity_ids(db_config.fetch_window_start(lookback_days))
             .await?;
@@ -215,23 +241,41 @@ impl IntervalsIcuClient {
             activity::known_files(&conn)?
         };
 
-        let mut added = 0;
-        for id in filter_new_activities(refs, &known) {
+        let mut summary = FetchSummary::default();
+        let listed = refs.len();
+        let at_strava = refs
+            .iter()
+            .filter(|r| r.source.as_deref() == Some("STRAVA"))
+            .count();
+        let new = filter_new_activities(refs, &known);
+        super::log_listed(
+            "intervals.icu",
+            "activities",
+            listed,
+            &[
+                (listed - at_strava - new.len(), "already seen"),
+                (at_strava, "from Strava, which can't be downloaded"),
+            ],
+            new.len(),
+        );
+
+        for id in new {
             match ingest_activity(db, db_config, self, &id).await {
                 Ok(true) => {
-                    tracing::info!("imported intervals.icu activity {}", id);
-                    added += 1;
+                    tracing::debug!("imported intervals.icu activity {}", id);
+                    summary.added += 1;
                 }
                 Ok(false) => {
-                    // skipped (e.g. virtual)
+                    // skipped (e.g. virtual, or a duplicate)
                 }
                 Err(e) => {
                     tracing::error!("failed to ingest intervals.icu activity {}: {}", id, e);
+                    summary.failed += 1;
                 }
             }
         }
 
-        Ok(added)
+        Ok(summary)
     }
 }
 
@@ -264,19 +308,23 @@ async fn ingest_activity(
 ) -> Result<bool> {
     let meta = client.get_activity_metadata(activity_id).await?;
 
-    if meta.is_virtual() {
-        tracing::info!("skipping indoor intervals.icu activity {activity_id}");
-        return Ok(false);
-    }
-
     let title = meta.name.clone();
     let start_time = Some(meta.start_date);
 
     let (filename, bytes) = client.download_file(activity_id).await?;
     let (media_type, comp) = activity::get_file_type(&filename)
         .ok_or_else(|| anyhow!("unrecognized file type: {filename}"))?;
-    let parsed = activity::read(Cursor::new(bytes), media_type, comp)?
-        .ok_or_else(|| anyhow!("no activity data in file {filename}"))?;
+    let Some(parsed) = activity::read(Cursor::new(bytes), media_type, comp)? else {
+        // No track (eg: an indoor workout). That's not a failure.
+        tracing::debug!(
+            "skipping intervals.icu activity {activity_id}, no positions in {filename}"
+        );
+        activity::record_without_track(
+            &*db.connection()?,
+            &format!("intervals_icu:{activity_id}"),
+        )?;
+        return Ok(false);
+    };
 
     let mut properties = parsed.properties;
     properties.extend(meta.properties());
@@ -286,17 +334,71 @@ async fn ingest_activity(
         start_time,
         tracks: parsed.tracks,
         properties,
+        point_times: parsed.point_times,
     };
 
     let mut conn = db.connection()?;
-    activity::upsert(
+    let upserted = activity::upsert_unique(
         &mut conn,
         &format!("intervals_icu:{activity_id}"),
         raw,
         db_config,
     )?;
 
+    if let Upserted::Duplicate { of, .. } = upserted {
+        tracing::debug!("skipping intervals.icu activity {activity_id}, duplicate of {of}");
+        return Ok(false);
+    }
+
     Ok(true)
+}
+
+/// Entry points for the fuzz targets in `fuzz/`. Only built by `cargo fuzz`.
+#[cfg(fuzzing)]
+pub mod fuzzing {
+    use super::*;
+
+    /// What a fetch does with the activity list, one activity's metadata, and
+    /// its downloaded file, without the network.
+    pub fn ingest(
+        db: &Database,
+        db_config: &db::Config,
+        list_json: &[u8],
+        meta_json: &[u8],
+        file: &[u8],
+    ) -> Result<()> {
+        let known = {
+            let conn = db.connection()?;
+            activity::known_files(&conn)?
+        };
+        if let Ok(refs) = serde_json::from_slice::<Vec<ActivityRef>>(list_json) {
+            let _ = filter_new_activities(refs, &known);
+        }
+        let _ = content_disposition_filename(&String::from_utf8_lossy(list_json));
+
+        let meta: IntervalsIcuActivity = serde_json::from_slice(meta_json)?;
+        let Some(parsed) = activity::read(
+            Cursor::new(file.to_vec()),
+            activity::MediaType::Fit,
+            activity::Compression::None,
+        )?
+        else {
+            return Ok(());
+        };
+
+        let mut properties = parsed.properties;
+        properties.extend(meta.properties());
+        let raw = RawActivity {
+            title: meta.name.clone(),
+            start_time: Some(meta.start_date),
+            tracks: parsed.tracks,
+            properties,
+            point_times: parsed.point_times,
+        };
+        let mut conn = db.connection()?;
+        activity::upsert_unique(&mut conn, "intervals_icu:fuzz", raw, db_config)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -355,6 +457,12 @@ mod tests {
         assert_eq!(props["activity_gear"], json!("Road bike"));
         assert_eq!(props["gear_id"], json!("b12310355"));
         assert_eq!(props["icu_ftp"], json!(275)); // passthrough
+
+        // Stored under the canonical name, with the original kept.
+        let mut props = props;
+        crate::activity_type::apply(&mut props);
+        assert_eq!(props["activity_type"], json!("cycling"));
+        assert_eq!(props["source_activity_type"], json!("Ride"));
     }
 
     #[test]

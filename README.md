@@ -1,377 +1,135 @@
-# hotpot
+# <img src="docs/images/logo.svg" alt="" width="36" height="36" align="top"> Induction
 
-![](https://github.com/user-attachments/assets/4110b9fd-99e4-47c9-ab10-5426f2b1ef74)
+Induction is personal, local heatmap software. It renders activity heatmaps
+from the GNSS (GPS) data in GPX, TCX, and FIT files while keeping other
+properties from the source files in the database, so you can build
+customizable layered views. Want a heatmap that shows your gravel biking in
+orange, mountain biking in green, your favorite road bike in red, and hikes in
+blue? Induction does that.
 
-Render customizable activity heatmap images from GPS tracks extracted from GPX,
-TCX, and FIT files. Includes a built-in web server for [XYZ tiles] and endpoints
-to add new data via HTTP POST or from external APIs.
+<p align="center">
+  <img src="docs/images/hero.jpg" alt="The Induction web UI: four heatmap layers in four colors over a dark map of a trail system">
+  <br>
+  <sub><em>Four bikes, each a separate heatmap, at Shelden Trails in Stony Creek Metropark.</em></sub>
+</p>
 
-Designed to run locally or be self-hosted. Lightweight enough to run on free
-tiers of most Docker-compatible platforms. Even with 100,000 km of activity
-data, tiles render in a few milliseconds.
+There are three ways to use Induction for making heatmaps with your data:
 
-[XYZ tiles]: https://en.wikipedia.org/wiki/Tiled_web_map
+- Web UI: a map page in the browser, which works on desktop and mobile.
+- XYZ tile server: the heatmap as a layer in GIS applications such as
+  [JOSM](https://josm.openstreetmap.de/), OpenStreetMap's
+  [iD Editor](https://github.com/openstreetmap/iD), and
+  [QGIS](https://qgis.org/).
+- Command line: PNG images of any area, or a PMTiles archive with an
+  optional stand-alone web page to view it.
+
+Induction is a single command line program with a built-in web server, written
+in memory-safe [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)).
+
+Induction is designed to run locally, from its single binary, or to be
+self-hosted with Docker. All data is kept in one SQLite file and is under your
+control. Tiles render in a few milliseconds, even with 100,000 km of activity
+data.
+
+Induction works offline. Everything the web UI needs is in the binary,
+including its map library and fonts. Only the basemap (the map under the
+heatmap) comes from the internet. Without a connection, the heatmap is drawn
+on a plain background.
+
+Induction was forked from [erik/hotpot](https://github.com/erik/hotpot) 0.5.2
+on 2026-Dec-12.
 
 ## Quick start
 
+Download the archive for your computer from the
+[Releases](https://github.com/c0nsumer/induction/releases) page, and unpack
+it. There's nothing to install: the archive holds the `induction` binary, this
+documentation, and the license files (plus man pages on Linux and macOS).
+
+- Linux: `x86_64-unknown-linux-gnu` (Intel or AMD) or
+  `aarch64-unknown-linux-gnu` (ARM)
+- macOS: `aarch64-apple-darwin` (Apple silicon) or `x86_64-apple-darwin`
+  (Intel)
+- Windows: `x86_64-pc-windows-msvc`
+
+Then:
+
 ```bash
-# Pull the pre-built container from GitHub Container Registry
-docker pull ghcr.io/erik/hotpot
+# Import a folder of GPX, TCX, and FIT files
+induction import --progress path/to/activities/
 
-# Or build the Docker image yourself
-docker build -t ghcr.io/erik/hotpot .
-
-# Or build from source
-cargo build --release
-
-# When using Docker, always mount a volume at /data for the database
-docker run -p 8080:8080 -v ./data:/data ghcr.io/erik/hotpot
+# Start the server
+induction serve --upload --render --inspect
 
 # Visit http://localhost:8080 to browse the map
 ```
 
-### Import activities
+The commands are written as `induction`, which works once the program is in a
+folder on your `PATH`. To run it from the unpacked folder, type `./induction`
+on Linux and macOS, and `.\induction` in Windows PowerShell.
 
-To import an entire directory of activities in parallel, run the following
-command:
+The database defaults to `induction.sqlite3` in the current folder, unless
+`--db` is set. The server listens on loopback unless `--host` is set.
 
-```bash
-hotpot import path/to/activities/
-```
+On macOS, a downloaded program is restricted until you allow it to run. If macOS
+refuses to open `induction`, clear the mark with
+`xattr -d com.apple.quarantine induction`.
 
-If you're pulling from a [Strava bulk data export], include metadata such as the
-gear you used, the weather, etc. with `--join`:
+## Documentation
 
-```bash
-hotpot import \
-    strava_export/activities/ \
-    --join strava_export/activities.csv
-```
+- [Adding activities](docs/importing.md): importing files, duplicates, uploads
+  from the browser, and the intervals.icu, Garmin Connect, and Ride with GPS
+  integrations.
+- [Heatmaps, filters, and privacy](docs/heatmaps.md): rendering images, the
+  static viewer, gradients, the filter language, and masking places.
+- [Activity types](docs/activity-types.md): which names are stored as one type.
+- [Web server](docs/web.md): the map page, tile URLs for other programs, write
+  access and the passphrase, and the saved layers API.
+- [Docker](docs/docker.md): running the published image
+  (`stevevigneau/induction`), or building it.
+- [Manual](docs/manual.md): every command and option, environment variables,
+  and exit statuses.
+- [Database](docs/database.md): the SQLite schema.
 
-By default, the database is called `hotpot.sqlite3`. Change the name or location
-with `--db`:
+## Building from source
 
-```bash
-hotpot --db /somewhere/else/heatmap.db import ...
-```
-
-You can also import activities from your browser. Note that this isn't run in
-parallel, and is significantly slower than the command line import:
-
-1. Optional: Set an upload token so that only you can upload:
-
-   ```bash
-   export HOTPOT_UPLOAD_TOKEN=xyz123...
-   ```
-
-2. Uploads are disabled by default. To enable them, start the server with
-   `--upload`:
-
-   ```bash
-   hotpot serve --upload
-   ```
-
-3. Go to `http://localhost:8080`, and drag files into the upload modal.
-
-[Strava bulk data export]: https://support.strava.com/en-us/articles/15401919-exporting-your-data-and-bulk-export
-
-### Create heatmaps
-
-After the initial import, you have a database with all your activities and can
-start visualizing them.
-
-To run a tile server and web UI on `http://localhost:8080`:
+Building needs Rust 1.95 or later, and SQLite 3.45.0 or later.
 
 ```bash
-hotpot serve
+cargo build --release
 ```
 
-To generate a static image instead:
+The program is then `target/release/induction`.
 
-```bash
-hotpot render \
-    --bounds='-120.7196,32.2459,-116.9234,35.1454' \
-    --width 2000 \
-    --height 2000 \
-    --output heatmap.png
-```
+To compile SQLite in so it doesn't need to be installed separately, add
+`--features bundled-sqlite`. The release binaries are built that way.
 
-To construct the bounds, use a tool such as
-[Klokantech bounding box](https://boundingbox.klokantech.com/).
+## Relationship to hotpot
 
-For full details about the CLI, run `hotpot --help`.
+[hotpot](https://github.com/erik/hotpot) was written by Erik Price. This fork
+is built on hotpot and maintained by Steve Vigneau
+([nuxx.net](https://nuxx.net/)).
 
-## Customization
+## AI disclosure
 
-### Gradients
-
-Several built-in palettes are available in the web UI to control the colors used
-in the rendered heatmap.
-
-You can also define a custom color gradient by specifying a sequence of
-threshold values (how many times a particular pixel was visited) along with an
-associated color. Hotpot interpolates values that fall between the thresholds to
-a reasonable color.
-
-For example, to display pure red for a pixel visited once and white for a pixel
-visited 255 times or more, use `1:FF0000;255:FFFFFF`.
-
-Color codes are given as hex RGBA values in `RGB`, `RRGGBB`, or `RRGGBBAA`
-format. If you omit the alpha value, it's assumed to be fully opaque.
-
-The following table shows the same tile rendered with three different example gradients:
-
-<details>
-  <summary>Example gradients</summary>
-
-| Gradient                          | Rendered                                                                                                 |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `1:000;10:fff`                    | ![](https://user-images.githubusercontent.com/188935/277203430-269317c9-8539-4bc7-822c-fc199867d830.png) |
-| `1:f00;5:ff0;10:ffff22;20:ffffff` | ![](https://user-images.githubusercontent.com/188935/277203443-ef63926a-0316-4a9b-ba5e-2cfdf0281581.png) |
-| `1:322bb3;10:9894e5;20:fff`       | ![](https://user-images.githubusercontent.com/188935/277203450-bd929ee0-db3d-4653-9fed-5b3982829091.png) |
-
-</details>
-
-### Filters
-
-You can choose which activities are visualized with filter expressions.
-
-For example, you can generate different tiles for cycling and hiking, exclude
-commutes, only select activities above a certain average speed, and so on.
-
-```python
-# Comparisons: =, !=, <, <=, >, >=
-elevation_gain > 1000
-
-# Use quotes for keys with spaces
-"Average Temperature" < 5
-
-# Match multiple values
-activity_type in [ride, "gravel ride"]
-
-# Pattern matching (% is wildcard, as with SQL's `LIKE`)
-name like "Morning%"
-
-# Check if property exists
-has? heart_rate
-
-# Combine multiple expressions
-elapsed_time < 3600 && elevation_gain > 300
-elevation_gain > 1000 || (average_speed > 30 && commute = true)
-```
-
-You can use any property key that was included when the activity was imported, but
-the exact names vary based on your data.
-
-In addition, several standard properties are computed automatically from the GPS
-data for all activities, regardless of how they were imported:
-
-| Property         | Unit    | Description                 |
-| ---------------- | ------- | --------------------------- |
-| `total_distance` | km      | Total activity distance     |
-| `elapsed_time`   | seconds | Total time including pauses |
-| `moving_time`    | seconds | Time spent moving           |
-| `elevation_gain` | meters  | Total ascent                |
-| `elevation_loss` | meters  | Total descent               |
-| `min_elevation`  | meters  | Lowest elevation            |
-| `max_elevation`  | meters  | Highest elevation           |
-| `average_speed`  | km/h    | Average speed while moving  |
-| `max_speed`      | km/h    | Maximum instantaneous speed |
-
-### Privacy
-
-If you run an internet-facing tile server or render heatmaps to share with
-others, you might want to hide activities near sensitive locations such as your
-home or work.
-
-Use the `mask` command to define circular areas that Hotpot removes entirely
-from the rendered heatmap. Give the radius in meters and the coordinates as
-`latitude,longitude`.
-
-```bash
-hotpot mask add "home" --latlng 52.5200,13.4050 --radius 500
-hotpot mask list
-hotpot mask remove "home"
-```
-
-Area masks are dynamic, and can be repositioned, added, or removed without
-needing to re-import data.
-
-Alternatively, the `--trim N` argument for the `import` command trims the first
-and last `N` meters from an activity. Unlike area masks, this affects the stored
-activity data, so changing the value requires you to re-import your data. The
-`--trim` value used for the initial import is stored and applies to future
-activity imports as well. You can modify this value directly, if necessary:
-
-```bash
-sqlite3 hotpot.sqlite3 \
-    "INSERT OR REPLACE INTO config (key, value) VALUES ('trim_dist', '500.0')"
-```
-
-## Activity uploads
-
-Hotpot supports several ways to keep your database up to date by adding new data
-to the database:
-
-- Command line
-- HTTP upload
-- intervals.icu API integration
-- Garmin Connect API integration
-- Strava webhook
-
-### Command line
-
-To add new activities to the database with the CLI, use the `import` command:
-
-```bash
-hotpot import path/to/activities/
-```
-
-You can re-run `import` multiple times on the same directory, Hotpot
-deduplicates imported activities as long as they share the same name.
-
-### HTTP upload
-
-To enable HTTP uploads, run the server with the `--upload` flag. You can then `POST`
-any file that Hotpot imports on the command line to the `/upload` endpoint,
-using `multipart/form-data` encoding.
-
-```bash
-# Remember to set this to a secret value if you expose your server to the
-# internet.
-export HOTPOT_UPLOAD_TOKEN=xyz123...
-
-hotpot serve --upload
-
-curl -X POST \
-  http://hotpot.example.com/upload \
-  --header "Authorization: Bearer $HOTPOT_UPLOAD_TOKEN" \
-  --form file=@activity.gpx
-```
-
-### intervals.icu API integration
-
-[intervals.icu](https://intervals.icu) aggregates activity data from sources
-such as Garmin, Wahoo, and Strava, and exposes it through a single API. To get
-an API key, go to intervals.icu and select **Settings > Developer Settings**.
-For more information, see
-[API access to intervals.icu](https://forum.intervals.icu/t/api-access-to-intervals-icu/609).
-
-This is a pull-based source, so you need to trigger a fetch to pull new
-activities, which can be done either on the command line or over HTTP. Both
-paths deduplicate imported activities and are safe to re-run.
-
-```bash
-export INTERVALS_ICU_API_KEY=API_KEY \
-       HOTPOT_UPLOAD_TOKEN=UPLOAD_TOKEN
-
-# Import activities uploaded in the last 30 days
-hotpot fetch intervals-icu --lookback 30
-
-# Start the server with the fetch endpoint enabled
-hotpot serve --fetch
-
-# Trigger an import of the last 30 days
-curl -X POST \
-  https://hotpot.example.com/fetch/intervals.icu?lookback=30 \
-  --header "Authorization: Bearer $HOTPOT_UPLOAD_TOKEN"
-```
-
-Due to Strava API limitations, activities sourced _solely_ from Strava aren't
-available for import through intervals.icu. An activity that was uploaded to
-both Garmin and Strava is accessible.
-
-To configure the earliest date to pull activities, set `fetch_cutoff`. This can
-be helpful if you want to first import from local files, and then set up the
-intervals API for future activities.
-
-```bash
-sqlite3 hotpot.sqlite3 \
-    "INSERT OR REPLACE INTO config (key, value) VALUES ('fetch_cutoff', '2026-01-01')"
-```
-
-### Garmin Connect API integration
-
-Garmin offers a [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
-for accessing your own data. Create a key on the Personal API Key page in Garmin
-Connect.
-
-API keys have an expiration (between 30 days and 1 year) and can't be refreshed,
-so you'll need to create a new one when it expires.
-
-```bash
-export GARMIN_API_KEY=API_KEY \
-       HOTPOT_UPLOAD_TOKEN=UPLOAD_TOKEN
-
-# Import activities uploaded in the last 30 days
-hotpot fetch garmin --lookback 30
-
-# Start the server with the fetch endpoint enabled
-hotpot serve --fetch
-
-# Trigger an import of the last 30 days
-curl -X POST \
-  https://hotpot.example.com/fetch/garmin?lookback=30 \
-  --header "Authorization: Bearer $HOTPOT_UPLOAD_TOKEN"
-```
-
-Indoor activities and activities without GPS data are skipped. Activities
-already imported via intervals.icu are deduplicated, but those imported from a
-Strava export are not, so use `fetch_cutoff` if your history overlaps.
-
-### Strava webhook
-
-> [!WARNING]
->
-> Strava no longer supports API access without a premium membership.
->
-> Additionally, only the owner of the API (i.e. you) can authenticate.
-> You can't share this with multiple people.
-
-If you already upload activity data to Strava, you can use the Strava activity
-webhook to import new activities automatically.
-
-To get started, follow the
-[Strava API documentation](https://developers.strava.com/) to create your own
-application.
-
-Next, authenticate your account through OAuth and save the API tokens in the
-database:
-
-```bash
-export STRAVA_CLIENT_ID=... \
-       STRAVA_CLIENT_SECRET=...\
-       STRAVA_WEBHOOK_SECRET=...
-
-hotpot strava-auth
-
-# Authenticate in the browser
-open http://localhost:8080/strava/auth
-```
-
-After you authenticate, register your server's callback URL with the Strava
-API. To complete setup, follow the `curl` commands shown on the success page.
-
-To enable the webhook endpoints, use the `--strava-webhook` flag:
-
-```bash
-export STRAVA_CLIENT_ID=... \
-       STRAVA_CLIENT_SECRET=... \
-       STRAVA_WEBHOOK_SECRET=...
-
-hotpot serve --strava-webhook
-```
+AI assistance was used for development, testing, code auditing, and
+documentation review.
 
 ## License
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version.
+Induction is licensed under the GNU General Public License, version 3 or
+later, the same as hotpot. See [COPYING](COPYING). Copyright for the original
+work remains with Erik Price and the hotpot contributors.
 
-This program is distributed in the hope that it will be useful, but WITHOUT ANY
-WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-PARTICULAR PURPOSE. See the GNU General Public License for more details.
+The licenses of the Rust libraries in the program are in
+[licenses/rust-libraries.txt](licenses/rust-libraries.txt). Induction also
+includes these, unchanged, in `src/vendor/`, each with its license beside it:
 
-You should have received a copy of the GNU General Public License along with
-this program. If not, see <https://www.gnu.org/licenses/>.
+- [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) and
+  [PMTiles](https://github.com/protomaps/PMTiles): BSD 3-Clause.
+- [Noto Sans and Noto Sans Mono](https://github.com/notofonts/latin-greek-cyrillic),
+  as packaged by [Fontsource](https://fontsource.org/): SIL Open Font License
+  1.1.
+
+A release archive has all of these in its `licenses` folder. Help -> About in
+the web UI lists the main components.

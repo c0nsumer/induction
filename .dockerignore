@@ -1,17 +1,16 @@
-# flyctl launch added from .gitignore
+# The Dockerfile copies Cargo.toml, Cargo.lock, build.rs, benches, src,
+# COPYING, and licenses.
+# Everything here is kept out of the build context, which is otherwise sent
+# to the Docker daemon whole.
+.git
+.github
+.claude
+.idea
+.venv
 **/target
-**/.idea
-**/.venv
-**.sqlite3
+fuzz
+tests
+**.sqlite3*
 **.db
-
-# flyctl launch added from .idea/.gitignore
-# Default ignored files
-.idea/shelf
-.idea/workspace.xml
-# Editor-based HTTP Client requests
-.idea/httpRequests
-# Datasource local storage ignored files
-.idea/dataSources
-.idea/dataSources.local.xml
-fly.toml
+**.db-shm
+**.db-wal

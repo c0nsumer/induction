@@ -57,9 +57,38 @@ impl<'de> serde::de::Visitor<'de> for Visitor<Option<Date>> {
     }
 }
 
-pub fn try_parse(value: &str) -> Result<time::Date, time::error::Parse> {
-    Date::parse(
-        value,
-        &time::format_description::well_known::iso8601::Iso8601::DATE,
-    )
+pub fn try_parse(value: &str) -> Result<time::Date, String> {
+    // A year can have a sign otherwise (eg: "+2024-06-01").
+    if !value.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return Err("expected a date as YYYY-MM-DD".to_owned());
+    }
+    Date::parse(value, YYYY_MM_DD).map_err(|err| format!("expected a date as YYYY-MM-DD ({err})"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_only_one_form_of_date() {
+        assert_eq!(
+            try_parse("2024-06-01").unwrap(),
+            time::macros::date!(2024 - 06 - 01)
+        );
+        for other in [
+            "",
+            "20240601",
+            "2024-153",
+            "2024-W22-6",
+            "2024-6-1",
+            "+2024-06-01",
+            "-2024-06-01",
+            "12024-06-01",
+            "2024-06-01T00:00",
+            " 2024-06-01",
+            "2024-02-30",
+        ] {
+            assert!(try_parse(other).is_err(), "{other:?}");
+        }
+    }
 }

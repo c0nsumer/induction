@@ -1,0 +1,27 @@
+# For cargo-about. scripts/licenses.py runs it, to write rust-libraries.txt.
+
+# The platforms release.yml and docker.yml build for
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+# What is in the program, not what builds or tests it
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Leaves out induction itself, which has `publish = false`
+private = { ignore = true }
+
+# In order of preference, where a crate has a choice. Every one of them is
+# compatible with GPL-3.0-or-later. Check that before adding another.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]

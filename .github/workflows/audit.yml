@@ -1,0 +1,31 @@
+name: Audit dependencies
+
+# Checks every crate in Cargo.lock against the RustSec advisory database
+# (https://rustsec.org), and fails if one has a known vulnerability. That
+# includes the C libraries which are compiled in: SQLite (libsqlite3-sys)
+# and the cryptography under TLS (aws-lc-sys, ring).
+#
+# Weekly as well as on each push, as an advisory can be published for a
+# version which is already in use.
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+# The token this run gets can read the repository and nothing else
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit
+        run: cargo audit

@@ -1,57 +1,135 @@
 name: Create and publish a Docker image
 
+# Started by hand only, from the Actions tab or with `gh workflow run`. No
+# push and no tag starts it. It builds the tag it is given, and publishes
+# ghcr.io/<owner>/<repository>:<version> and :latest. A release candidate
+# (a tag with a "-" in it, eg: v1.0.0-rc.1) leaves :latest where it is.
+#
+# The same image also goes to Docker Hub, as
+# <DOCKERHUB_USERNAME>/<repository>:<version> and :latest, when the
+# repository has a variable named DOCKERHUB_USERNAME and a secret named
+# DOCKERHUB_TOKEN (an access token from Docker Hub which can write). Without
+# the variable, the Docker Hub steps are skipped.
+
 on:
-  push:
-    branches:
-      - 'main'
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build, eg: v1.0.0 (or a candidate, eg: v1.0.0-rc.1)"
+        required: true
+        type: string
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE: ghcr.io/${{ github.repository }}
+  HUB_IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/${{ github.event.repository.name }}
 
 jobs:
-  build-and-push-image:
-    runs-on: ubuntu-latest
+  # Each architecture is built on a runner of that architecture. The other
+  # way is to emulate ARM64 on x86_64 with QEMU, which takes several times
+  # as long for a Rust release build.
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
-      #
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      - name: Log in to the Container registry
-        uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          registry: ${{ env.REGISTRY }}
+          ref: refs/tags/${{ inputs.tag }}
+      - name: Log in to the container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@9ec57ed1fcdbf14dcef7dfbe97b2010124a938b7
+      # The default builder can't attach the records below
+      - name: Set up the builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Two records are kept with the image: how it was built (provenance),
+      # and what is in it (an SBOM). See them with:
+      #   docker buildx imagetools inspect <image> --format '{{json .SBOM}}'
+      - name: Build and push the image for this architecture
+        env:
+          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker buildx build \
+            --provenance=mode=max \
+            --sbom=true \
+            --push \
+            --build-arg GIT_HASH="$(git rev-parse HEAD)" \
+            --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}" \
+            --label org.opencontainers.image.licenses="GPL-3.0-or-later" \
+            --label org.opencontainers.image.version="${TAG#v}" \
+            --label org.opencontainers.image.revision="$(git rev-parse HEAD)" \
+            -t "$IMAGE:${TAG#v}-$ARCH" .
+
+  # One name for both: `docker pull` picks the image for the machine.
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+      # For the attestation below
+      id-token: write
+      attestations: write
+    steps:
+      - name: Log in to the container registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-      - name: Build and push Docker image
-        id: push
-        uses: docker/build-push-action@f2a1d5e99d037542a71f64918e516c093c6f3fc4
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the version and latest
+        id: publish
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          case "$TAG" in *-*) LATEST=() ;; *) LATEST=(-t "$IMAGE:latest") ;; esac
+          docker buildx imagetools create \
+            -t "$IMAGE:$VERSION" \
+            "${LATEST[@]}" \
+            "$IMAGE:$VERSION-amd64" \
+            "$IMAGE:$VERSION-arm64"
+          echo "digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
+      # The images are copied from ghcr.io, not built again, so both
+      # registries hold the same ones.
+      - name: Log in to Docker Hub
+        if: ${{ vars.DOCKERHUB_USERNAME != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            GIT_HASH=${{ github.sha }}
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v2
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the version and latest to Docker Hub
+        if: ${{ vars.DOCKERHUB_USERNAME != '' }}
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          case "$TAG" in *-*) LATEST=() ;; *) LATEST=(-t "$HUB_IMAGE:latest") ;; esac
+          docker buildx imagetools create \
+            -t "$HUB_IMAGE:$VERSION" \
+            "${LATEST[@]}" \
+            "$IMAGE:$VERSION-amd64" \
+            "$IMAGE:$VERSION-arm64"
+      # A signed record, kept with the image, that this workflow built it
+      # from this repository at this commit. Check one with:
+      #   gh attestation verify oci://ghcr.io/<owner>/<repository>:<version> --owner <owner>
+      # GitHub only offers attestations to public repositories (and to
+      # paid organizations), so a private one skips the step.
+      - name: Attest where the image was built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME}}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true

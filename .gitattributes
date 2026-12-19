@@ -1,0 +1,9 @@
+# The web pages are built into the program, so every checkout has to have the
+# same bytes, on Windows too.
+* text=auto eol=lf
+
+# Other people's files, and test data, exactly as they are
+src/vendor/** -text
+tests/fixtures/** -text
+tests/fixtures_corrupted/** -text
+tests/fixtures_multitrack/** -text

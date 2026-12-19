@@ -5,9 +5,10 @@ use std::str::FromStr;
 use anyhow::{Result, anyhow};
 use geo_types::{Coord, Point};
 
-use crate::db::ActivityMask;
+use crate::mask::ActivityMask;
+pub use crate::mask::TileActivityMask;
 
-const EARTH_RADIUS_METERS: f64 = 6_378_137.0;
+pub(crate) const EARTH_RADIUS_METERS: f64 = 6_378_137.0;
 const EARTH_CIRCUMFERENCE: f64 = 2.0 * PI * EARTH_RADIUS_METERS;
 const ORIGIN_OFFSET: f64 = EARTH_CIRCUMFERENCE / 2.0;
 
@@ -47,16 +48,16 @@ impl TileBounds {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-pub struct LngLat(pub Point<f64>);
+pub struct LonLat(pub Point<f64>);
 
-impl From<Point<f64>> for LngLat {
+impl From<Point<f64>> for LonLat {
     fn from(pt: Point<f64>) -> Self {
         Self(pt)
     }
 }
 
-impl From<LngLat> for Point<f64> {
-    fn from(ll: LngLat) -> Self {
+impl From<LonLat> for Point<f64> {
+    fn from(ll: LonLat) -> Self {
         ll.0
     }
 }
@@ -105,11 +106,11 @@ impl FromStr for WebMercatorViewport {
             return Err(anyhow!("expected coordinates as 'west,south,east,north'"));
         }
 
-        let sw = LngLat::new(parts[0], parts[1])
+        let sw = LonLat::new(parts[0], parts[1])
             .xy()
             .ok_or_else(|| anyhow!("south/western coord out of WebMercator bounds"))?;
 
-        let ne = LngLat::new(parts[2], parts[3])
+        let ne = LonLat::new(parts[2], parts[3])
             .xy()
             .ok_or_else(|| anyhow!("north/eastern coord out of WebMercator bounds"))?;
 
@@ -250,8 +251,10 @@ impl BBox {
 
 /// Pixels per (mercator) meter at zoom level for given tile width
 pub fn mercator_pixel_scale(zoom: u8, tile_extent: u32) -> f64 {
-    debug_assert!((1u32 << zoom).checked_mul(tile_extent).is_some());
-    ((1 << zoom) * tile_extent) as f64 / EARTH_CIRCUMFERENCE
+    // In floating point: a tile past the deepest stored zoom, drawn at its
+    // largest, is more pixels across the world than a `u32` holds. Both are
+    // powers of two, so this is exact.
+    2f64.powi(i32::from(zoom)) * f64::from(tile_extent) / EARTH_CIRCUMFERENCE
 }
 
 impl WebMercator {
@@ -298,10 +301,10 @@ impl WebMercator {
     }
 }
 
-impl LngLat {
+impl LonLat {
     const LAT_BOUNDS: Range<f64> = -89.99999..90.0;
 
-    pub fn new(mut x: f64, y: f64) -> LngLat {
+    pub fn new(mut x: f64, y: f64) -> LonLat {
         // Out of world bounds, wrap to -180..180
         if !(-180.0..=180.0).contains(&x) {
             x = (x + 180.0).rem_euclid(360.0) - 180.0;
@@ -310,36 +313,38 @@ impl LngLat {
         Self(Point::new(x, y))
     }
 
-    pub fn from_latlng_str(value: &str) -> Result<Self> {
+    pub fn from_latlon_str(value: &str) -> Result<Self> {
         let parts: Vec<&str> = value.split(',').collect();
         if parts.len() != 2 {
             anyhow::bail!("expected format: latitude,longitude");
         }
 
         let lat: f64 = parts[0].trim().parse()?;
-        let lng: f64 = parts[1].trim().parse()?;
+        let lon: f64 = parts[1].trim().parse()?;
         if !(-90.0..=90.0).contains(&lat) {
             anyhow::bail!("latitude must be between -90 and 90");
         }
-        if !(-180.0..=180.0).contains(&lng) {
+        if !(-180.0..=180.0).contains(&lon) {
             anyhow::bail!("longitude must be between -180 and 180");
         }
 
-        Ok(Self((lng, lat).into()))
+        Ok(Self((lon, lat).into()))
     }
 
     pub fn from_mercator_pixel(px: Coord<f64>, zoom: u8, tile_extent: u32) -> Self {
         debug_assert!((1u32 << zoom).checked_mul(tile_extent).is_some());
         let size = ((1u32 << zoom) * tile_extent) as f64;
-        let lng = px.x / size * 360.0 - 180.0;
+        let lon = px.x / size * 360.0 - 180.0;
         let lat = (PI * (1.0 - 2.0 * px.y / size)).sinh().atan().to_degrees();
-        Self(Point::new(lng, lat))
+        Self(Point::new(lon, lat))
     }
 
     pub fn xy(&self) -> Option<WebMercator> {
         const QUARTER_PI: f64 = PI * 0.25;
 
-        if !Self::LAT_BOUNDS.contains(&self.0.y()) {
+        // A NaN longitude would otherwise pass every later range check and
+        // be clipped into tiles as if it were a real position.
+        if !self.0.x().is_finite() || !Self::LAT_BOUNDS.contains(&self.0.y()) {
             return None;
         }
 
@@ -376,33 +381,10 @@ impl Tile {
         }
     }
 
-    /// Pre-compute activity masks relevant to this tile.
+    /// The masks which touch this tile, in its pixels at `tile_extent`
+    /// across.
     pub fn build_mask(&self, masks: &[ActivityMask], tile_extent: i32) -> TileActivityMask {
-        let bbox = self.xy_bounds();
-        let pixels_per_merc_meter = mercator_pixel_scale(self.z, tile_extent as u32);
-
-        let tile_masks = masks
-            .iter()
-            .filter_map(|m| {
-                let center = LngLat::new(m.lng, m.lat).xy()?;
-
-                // Check if mask intersects this tile.
-                let radius = m.radius * center.meter_scale();
-                if !bbox.intersects_circle(center.0.x(), center.0.y(), radius) {
-                    return None;
-                }
-
-                // Masking happens in pixel space
-                let center_px = center.to_tile_pixel(&bbox, tile_extent);
-                let radius_px = radius * pixels_per_merc_meter;
-
-                // Avoid a sqrt by comparing distance to square of radius.
-                let radius_sq = radius_px * radius_px;
-                Some((center_px.x as i32, center_px.y as i32, radius_sq as i32))
-            })
-            .collect();
-
-        TileActivityMask(tile_masks)
+        TileActivityMask::build(self, masks, f64::from(tile_extent))
     }
 }
 
@@ -427,21 +409,6 @@ impl FromStr for Tile {
     }
 }
 
-/// x, y, radius_sq
-pub struct TileActivityMask(Vec<(i32, i32, i32)>);
-
-impl TileActivityMask {
-    /// Check if a point should be hidden (is within any mask).
-    #[inline]
-    pub fn is_hidden(&self, x: i32, y: i32) -> bool {
-        self.0.iter().any(|&(px, py, radius_sq)| {
-            let dx = x - px;
-            let dy = y - py;
-            (dx * dx + dy * dy) <= radius_sq
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,19 +420,23 @@ mod tests {
     }
 
     #[test]
-    fn test_lnglat_wraps_longitude() {
-        assert_eq!(LngLat::new(-190.0, 0.0).0.x(), 170.0);
-        assert_eq!(LngLat::new(-540.0, 0.0).0.x(), -180.0);
-        assert_eq!(LngLat::new(10.0, 0.0).0.x(), 10.0);
+    fn test_lonlat_wraps_longitude() {
+        assert_eq!(LonLat::new(-190.0, 0.0).0.x(), 170.0);
+        assert_eq!(LonLat::new(-540.0, 0.0).0.x(), -180.0);
+        assert_eq!(LonLat::new(10.0, 0.0).0.x(), 10.0);
 
-        let x = LngLat::new(-1e300, 0.0).0.x();
+        let x = LonLat::new(-1e300, 0.0).0.x();
         assert!((-180.0..180.0).contains(&x), "{x}");
     }
 
     #[test]
     fn test_xy() {
         // Out of bounds.
-        assert!(LngLat::new(0.0, -90.0).xy().is_none());
+        assert!(LonLat::new(0.0, -90.0).xy().is_none());
+        assert!(LonLat::new(0.0, f64::NAN).xy().is_none());
+        assert!(LonLat::new(f64::NAN, 10.0).xy().is_none());
+        assert!(LonLat::new(f64::INFINITY, 10.0).xy().is_none());
+        assert!(LonLat::new(f64::NEG_INFINITY, 10.0).xy().is_none());
 
         let max = ORIGIN_OFFSET;
         let min = -ORIGIN_OFFSET;
@@ -481,8 +452,8 @@ mod tests {
             ((-118.256838, 34.052659), (-13164291.0, 4035875.0)),
         ];
 
-        for ((lng, lat), (x, y)) in &cases {
-            let p = LngLat::new(*lng, *lat);
+        for ((lon, lat), (x, y)) in &cases {
+            let p = LonLat::new(*lon, *lat);
             let xy = p.xy().expect("xy");
 
             // Going to be off by a bit, but is this too much?
@@ -504,8 +475,8 @@ mod tests {
     }
 
     #[test]
-    fn test_lat_lng_to_tile() {
-        let ll: LngLat = Point::new(20.6852, 40.1222).into();
+    fn test_lat_lon_to_tile() {
+        let ll: LonLat = Point::new(20.6852, 40.1222).into();
         let xy = ll.xy().expect("xy");
         let tile = xy.tile(9);
 
@@ -580,15 +551,10 @@ mod tests {
     fn test_mask_hides_point_in_zone() {
         let tile_size = 4096;
 
-        let mask = ActivityMask {
-            name: "test".to_string(),
-            lat: 52.528125,
-            lng: 13.3643882,
-            radius: 15000.0,
-        };
+        let mask = ActivityMask::circle("test", 52.528125, 13.3643882, 15000.0);
 
         // Point inside the circle
-        let masked_pt = LngLat::new(mask.lng, mask.lat).xy().unwrap();
+        let masked_pt = LonLat::new(13.3643882, 52.528125).xy().unwrap();
 
         let tile = masked_pt.tile(10);
         let tile_mask = tile.build_mask(&[mask], tile_size);
@@ -603,15 +569,10 @@ mod tests {
 
     #[test]
     fn test_mask_allows_point_outside_zone() {
-        let zone = ActivityMask {
-            name: "test".to_string(),
-            lat: 52.528125,
-            lng: 13.3643882,
-            radius: 15000.0,
-        };
+        let zone = ActivityMask::circle("test", 52.528125, 13.3643882, 15000.0);
 
         // Point outside the circle
-        let unmasked_pt = LngLat::new(13.8221594, 52.6044458).xy().unwrap();
+        let unmasked_pt = LonLat::new(13.8221594, 52.6044458).xy().unwrap();
 
         let tile = unmasked_pt.tile(10);
         let tile_extent = 4096;
@@ -628,18 +589,28 @@ mod tests {
     }
 
     #[test]
+    fn test_wide_mask_with_a_far_centre() {
+        // 50,000 pixels from the centre, squared, is more than an `i32`
+        // holds. It used to wrap around to a negative number, which is
+        // inside any radius.
+        let mask = TileActivityMask::circle_in_pixels(50_000.0, 0.0, 46_000.0);
+        assert!(!mask.is_hidden(0, 0));
+        assert!(!mask.is_hidden(3_999, 100));
+        assert!(mask.is_hidden(4_000, 0));
+
+        let mask = TileActivityMask::circle_in_pixels(-40_000.0, -40_000.0, 56_000.0);
+        assert!(!mask.is_hidden(255, 255));
+        assert!(mask.is_hidden(-1_000, -1_000));
+    }
+
+    #[test]
     fn test_mask_crosses_tile_boundary() {
         // 15km radius - should span multiple tiles
-        let mask = ActivityMask {
-            name: "test".to_string(),
-            lat: 52.528125,
-            lng: 13.3643882,
-            radius: 15000.0,
-        };
+        let mask = ActivityMask::circle("test", 52.528125, 13.3643882, 15000.0);
 
         let zoom_level = 14;
         let tile_extent = 4096;
-        let tile = LngLat::new(mask.lng, mask.lat)
+        let tile = LonLat::new(13.3643882, 52.528125)
             .xy()
             .unwrap()
             .tile(zoom_level);
@@ -654,7 +625,7 @@ mod tests {
         for tile in adjacent_tiles.iter() {
             let tile_mask = tile.build_mask(std::slice::from_ref(&mask), tile_extent);
             assert!(
-                !tile_mask.0.is_empty(),
+                !tile_mask.is_empty(),
                 "mask should spill into adjacent tile: {:?}",
                 tile
             );
@@ -707,7 +678,7 @@ mod tests {
     #[test]
     fn test_meter_scale() {
         for lat in [0.0, 45.0, 52.52, 60.0, 85.0] {
-            let pt = LngLat::new(0.0, lat).xy().unwrap();
+            let pt = LonLat::new(0.0, lat).xy().unwrap();
             close_enough!(pt.meter_scale(), 1.0 / lat.to_radians().cos(), 1e-9);
         }
     }
@@ -715,21 +686,17 @@ mod tests {
     #[test]
     fn test_mask_radius_is_ground_meters() {
         let tile_extent = 4096;
-        let mask = ActivityMask {
-            name: "test".to_string(),
-            lat: 52.52,
-            lng: 13.405,
-            radius: 2000.0,
-        };
+        let mask = ActivityMask::circle("test", 52.52, 13.405, 2000.0);
 
-        let tile = LngLat::new(mask.lng, mask.lat).xy().unwrap().tile(8);
+        let (lat, lon, radius) = (52.52, 13.405, 2000.0);
+        let tile = LonLat::new(lon, lat).xy().unwrap().tile(8);
         let bbox = tile.xy_bounds();
         let tile_mask = tile.build_mask(std::slice::from_ref(&mask), tile_extent);
 
         let is_hidden_at_dist = |meters: f64| {
-            let meters_per_deg = EARTH_CIRCUMFERENCE / 360.0 * mask.lat.to_radians().cos();
-            let lng = mask.lng + (meters / meters_per_deg);
-            let Coord { x, y } = LngLat::new(lng, mask.lat)
+            let meters_per_deg = EARTH_CIRCUMFERENCE / 360.0 * lat.to_radians().cos();
+            let lon = lon + (meters / meters_per_deg);
+            let Coord { x, y } = LonLat::new(lon, lat)
                 .xy()
                 .unwrap()
                 .to_tile_pixel(&bbox, tile_extent);
@@ -738,11 +705,11 @@ mod tests {
         };
 
         assert!(
-            is_hidden_at_dist(0.9 * mask.radius),
+            is_hidden_at_dist(0.9 * radius),
             "inside radius should be hidden"
         );
         assert!(
-            !is_hidden_at_dist(1.1 * mask.radius),
+            !is_hidden_at_dist(1.1 * radius),
             "outside radius should be visible"
         );
     }
