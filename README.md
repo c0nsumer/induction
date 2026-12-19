@@ -1,9 +1,9 @@
 # <img src="docs/images/logo.svg" alt="" width="36" height="36" align="top"> Induction
 
-Induction is personal, local heatmap software. It renders activity heatmaps
-from the GNSS (GPS) data in GPX, TCX, and FIT files while keeping other
-properties from the source files in the database, so you can build
-customizable layered views. Want a heatmap that shows your gravel biking in
+Induction is personal, self-hosted activity heatmap software. It renders
+activity heatmaps from the GNSS (GPS) data in GPX, TCX, and FIT files while
+keeping other properties from the source files in the database, so you can
+build customizable layered views. Want a heatmap that shows your gravel biking in
 orange, mountain biking in green, your favorite road bike in red, and hikes in
 blue? Induction does that.
 
