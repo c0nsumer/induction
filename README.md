@@ -36,9 +36,6 @@ including its map library and fonts. Only the basemap (the map under the
 heatmap) comes from the internet. Without a connection, the heatmap is drawn
 on a plain background.
 
-Induction was forked from [erik/hotpot](https://github.com/erik/hotpot) 0.5.2
-on 2026-Dec-12.
-
 ## Quick start
 
 Download the archive for your computer from the
@@ -106,8 +103,7 @@ To compile SQLite in so it doesn't need to be installed separately, add
 
 ## Relationship to hotpot
 
-[hotpot](https://github.com/erik/hotpot) was written by Erik Price. This fork
-is built on hotpot and maintained by Steve Vigneau
+Induction is a fork of [hotpot](https://github.com/erik/hotpot) 0.5.2, which was written by Erik Price. Induction is maintained by Steve Vigneau
 ([nuxx.net](https://nuxx.net/)).
 
 ## AI disclosure
