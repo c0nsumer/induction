@@ -134,8 +134,8 @@ read-only:
 
 ```bash
 docker run --init --rm --user "$(id -u):$(id -g)" \
-    -v ./data:/data -v ~/activities:/in:ro stevevigneau/induction \
-    import /in --progress
+    -v ./data:/data -v ~/activities:/activities:ro stevevigneau/induction \
+    import /activities --progress
 ```
 
 An activity's name is its path inside the container. So mount the same folder at
@@ -241,7 +241,7 @@ services:
       - "8080:8080"
     volumes:
       - /volume1/docker/induction/data:/data
-      - /volume1/docker/induction/activities:/in:ro
+      - /volume1/docker/induction/activities:/activities:ro
     environment:
       INDUCTION_INSPECT: "1"
     restart: unless-stopped
@@ -279,7 +279,7 @@ User-defined script. Set the user to `root`, as only root can run `docker`
 there, and use this as the script:
 
 ```bash
-/usr/local/bin/docker exec induction induction import /in
+/usr/local/bin/docker exec induction induction import /activities
 ```
 
 Give it a schedule (eg: daily), or leave it disabled and start it with Run when
