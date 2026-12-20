@@ -1,5 +1,7 @@
 # Activity types
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 Every source names activity types its own way. The same bike ride is `Ride` from
 Strava, `Biking` in a TCX file, and `cycling` in a FIT file. Induction stores all
 three as `cycling`, so one filter or layer finds them all.

@@ -1,5 +1,7 @@
 # induction(1)
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 This is the reference for the `induction` command, as of Induction 1.0.0.
 `induction help` and `induction <command> --help` print the same from the
 program itself, and are always current. `induction <command> -h` prints a

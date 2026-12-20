@@ -1,5 +1,7 @@
 # Docker
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 Induction is published as a container image, for amd64 and arm64:
 
 - Docker Hub: `stevevigneau/induction`

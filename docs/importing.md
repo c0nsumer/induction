@@ -1,5 +1,7 @@
 # Adding activities
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 This covers every way to get activities into an Induction database: importing
 files from the command line, uploading them from the browser, and pulling them
 from intervals.icu, Garmin Connect, and Ride with GPS. It also covers how

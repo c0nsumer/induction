@@ -1,5 +1,7 @@
 # Web server
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 `induction serve` starts the web server. This covers the map page, the tile
 URLs for other programs, who may write through the web, and the saved layers
 API. See [Docker](docker.md) to run the server in a container.

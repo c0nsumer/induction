@@ -1,5 +1,7 @@
 # Database
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 Induction keeps everything in one SQLite file: the activities, their
 pre-clipped tile data, the configuration, and the saved layers. The default is
 `./induction.sqlite3`, and `--db` points at another.

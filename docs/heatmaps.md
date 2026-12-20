@@ -1,5 +1,7 @@
 # Heatmaps, filters, and privacy
 
+> This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
+
 This covers rendering heatmaps to image files, exporting one as a static web
 page, the gradient and filter syntax used everywhere in Induction, and hiding
 sensitive places.
