@@ -211,8 +211,24 @@ Container Manager made when it was installed:
 - `docker/induction/activities`: your activity files. Folders inside it are
   fine.
 
-In Container Manager, go to Project -> Create. Set the path to
-`/volume1/docker/induction`, and use this as the Compose file:
+The server runs as a DSM user, and that user has to be able to write to the
+`data` folder. Your own user works. A user made for it (Control Panel -> User &
+Group -> Create, eg: `induction`) can do nothing else on the NAS: give it
+Read-only on the `docker` shared folder, No access on the others, and no
+applications. Then in File Station, open the Properties of `docker/induction`,
+and under Permission give the user Read and Write, applied to the folder, its
+sub-folders, and files.
+
+To see the user's IDs, connect with SSH and run `id` with its name:
+
+```
+$ id induction
+uid=1031(induction) gid=100(users) groups=100(users)
+```
+
+In Container Manager, go to Project -> Create. The project's name has to be
+lower case. Choose the `docker/induction` folder as the path, choose "Create
+docker-compose.yaml" as the source, and use this as the Compose file:
 
 ```yaml
 services:
@@ -231,16 +247,32 @@ services:
     restart: unless-stopped
 ```
 
-- `user`: the IDs of a DSM user who can write to the `data` folder. The first
-  user made on a Synology is usually 1026, in group 100 (`users`). To see
-  yours, connect with SSH and run `id`.
+- `user`: the `uid` and `gid` that `id` showed, as `"uid:gid"`. Use your own
+  numbers, as they differ from one NAS to the next. With IDs that the `data`
+  folder doesn't let write, the server can't create the database.
 - `ports`: `"8080:8080"` opens the page to your network, at
   `http://<the NAS's address>:8080`. Nothing can be written through the web
   until a passphrase is set. See [Write access](web.md#write-access).
 - `environment`: the optional parts to turn on, as [above](#the-image), and
   the credentials of any service you fetch from.
 - `/volume1`: the volume the `docker` shared folder is on. Yours may have
-  another number.
+  another number. The path chooser shows the folder without it
+  (`/docker/induction`), but the Compose file needs the whole path.
+
+Build the project, and the page is at the address above, with an empty map.
+
+A container keeps the environment it was created with, so restarting it doesn't
+pick up a changed variable (eg: a new passphrase or API key). Stop the project,
+change the Compose file under YAML Configuration, and build it again. To move to
+a new version of Induction, connect with SSH and run:
+
+```bash
+cd /volume1/docker/induction
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+Neither touches the database, which is in the `data` folder.
 
 To import, go to Control Panel -> Task Scheduler -> Create -> Scheduled Task ->
 User-defined script. Set the user to `root`, as only root can run `docker`
