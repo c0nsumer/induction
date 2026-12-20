@@ -180,7 +180,9 @@ These `serve` flags turn on optional parts:
   `/render` endpoint, for an image of any bounds. See [Images](#images).
 - `--inspect`: click the map to list the activities at that point.
 - `--fetch`: the `/fetch/{source}` endpoints for Garmin, intervals.icu, and Ride
-  with GPS.
+  with GPS. With write access and the keys of at least one of them, the page
+  also has a "Fetch new activities" button. See
+  [Fetching from the page](importing.md#fetching-from-the-page).
 - `--cors`: let pages of other websites read from this server. Reading only;
   any site you visit can then read the heatmap, the activities' properties, and
   with `--inspect` their tracks, even from a server that listens on this
@@ -251,6 +253,14 @@ show that as a failed tile. Add `?empty=png` to get a transparent PNG instead.
 The query parameters `filter`, `before`, and `after` select which activities
 are drawn. `color` takes the name of a built-in palette, and `gradient` takes a
 custom gradient.
+
+Lines are one pixel wide. `line` draws them wider: a whole number from 1 to 4,
+in pixels of the tile (anything else is a `400 Bad Request`). It's for programs
+which don't show a tile pixel for pixel. JOSM scales tiles to fit its own zoom,
+and a line one pixel wide fades or loses pixels when it's scaled down, so the
+layer the page sends to JOSM has `line=2`. A wider line takes the highest count
+of the lines it covers, and is never drawn into a [mask](heatmaps.md#privacy). At
+a tile's edge a line isn't widened into the next tile.
 
 ## Images
 

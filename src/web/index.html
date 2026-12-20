@@ -1625,6 +1625,13 @@
                     updateLayer(id, props);
                     if (saved != null) saveLayer(id, saved);
                 },
+                // A copy is a new layer, made in a window of its own. Not
+                // of a layer which isn't one yet, or of the layer of every
+                // activity, or where there is no room for another.
+                onDuplicate:
+                    fixed || draft || ownLayerCount() >= MAX_LAYERS
+                        ? null
+                        : (copy) => openLayerEditor(null, copy),
                 // The one fact worth adding before a layer is removed
                 removeDetail:
                     !fixed && !draft && isSaved(id) && writeAccess.canWrite
@@ -1767,9 +1774,10 @@
         // for the zoom level and for a larger image on a dense screen.
         // `emptyAsPng` is for the editors: neither takes the 204 that a tile
         // with nothing in it gets as "nothing here". JOSM shows it as still
-        // loading, and iD as failed.
-        function externalTileUrl(layer, { zoom = "{z}", suffix = "", emptyAsPng = false } = {}) {
-            const query = ["grid=256", layer.queryString, emptyAsPng ? "empty=png" : ""]
+        // loading, and iD as failed. `line` is how many pixels wide lines are
+        // drawn, for a program which scales tiles between zoom levels.
+        function externalTileUrl(layer, { zoom = "{z}", suffix = "", emptyAsPng = false, line = 1 } = {}) {
+            const query = ["grid=256", layer.queryString, emptyAsPng ? "empty=png" : "", line > 1 ? `line=${line}` : ""]
                 .filter(Boolean)
                 .join("&");
             return `${window.location.origin}/tile/${zoom}/{x}/{y}${suffix}?${query}`;
@@ -1791,7 +1799,7 @@
         // as the map is here.
         async function sendToJosm(layer) {
             // JOSM takes everything after "&url=" as the URL, so it goes last
-            const tiles = externalTileUrl(layer, { zoom: "{zoom}", emptyAsPng: true });
+            const tiles = externalTileUrl(layer, { zoom: "{zoom}", emptyAsPng: true, line: 2 });
             const imagery =
                 encodeQueryString({
                     title: `Induction: ${layer.name}`,
@@ -2156,6 +2164,16 @@
                 new UploadButton(() => {
                     activitiesAdded();
                     // Drawn already: not a change to draw again for
+                    server?.expectChange();
+                }),
+                "top-right",
+            );
+        // So is a fetch from the services the server has keys for
+        fetchSources().length > 0 &&
+            writeAccess.mode !== "off" &&
+            map.addControl(
+                new FetchButton(fetchSources(), () => {
+                    activitiesAdded();
                     server?.expectChange();
                 }),
                 "top-right",

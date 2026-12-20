@@ -777,6 +777,109 @@ function createUploadModal(onAdded) {
   ).classList.add("--medium");
 }
 
+// The window which asks the services for new activities, one service after
+// another, and says what came of each. It starts asking as it opens.
+//
+//   sources   `{ source, name }` of each service the server has keys for
+//   onAdded   called each time a service has given new activities
+function createFetchModal(sources, onAdded) {
+  const { div, p, button } = createElement;
+  const fmt = new Intl.NumberFormat();
+
+  const rows = sources.map(({ source, name }) => {
+    const status = div({ class: "__status" });
+    return { source, status, node: div({ class: "__row" }, [div({ class: "__name" }, name), status]) };
+  });
+  const say = (row, text, problem = false) => {
+    row.status.textContent = text;
+    row.node.classList.toggle("--problem", problem);
+  };
+
+  const again = button({ type: "button", class: "__button --primary" }, "Fetch again");
+  const ask = async (row) => {
+    let res;
+    try {
+      res = await fetch(`/fetch/${encodeURIComponent(row.source)}`, {
+        method: "POST",
+        headers: { Accept: "application/json", ...writeAccess.headers() },
+      });
+    } catch (_err) {
+      // The server carries on with a fetch whoever asked for it is gone
+      say(row, "No answer from the server. A fetch which has started carries on there.", true);
+      return true;
+    }
+    if ([401, 403, 429].includes(res.status)) {
+      // The server isn't taking writes from this page, and the other
+      // services would get the same answer
+      say(row, writeAccess.refusal(res, await res.text().catch(() => "")), true);
+      if (res.status === 401) writeAccess.lock();
+      return false;
+    }
+    const answer = await res.json().catch(() => null);
+    const added = answer?.added;
+    if (!Number.isInteger(added)) {
+      say(
+        row,
+        res.status === 404
+          ? "Not set up on this server."
+          : "The fetch failed. The server's log says why.",
+        true,
+      );
+      return true;
+    }
+    const failed = Number.isInteger(answer.failed) ? answer.failed : 0;
+    const got =
+      added === 0 ? "Nothing new." : `${fmt.format(added)} new ${added === 1 ? "activity" : "activities"}.`;
+    say(
+      row,
+      failed > 0
+        ? `${got} ${fmt.format(failed)} couldn't be fetched, and will be tried again next time.`
+        : got,
+      failed > 0,
+    );
+    if (added > 0) onAdded?.();
+    return true;
+  };
+
+  // One at a time, as the server takes them. It goes on if the window is
+  // closed meanwhile.
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    again.disabled = true;
+    rows.forEach((row) => say(row, "Waiting"));
+    let refused = false;
+    for (const row of rows) {
+      if (refused) {
+        say(row, "Not asked.");
+        continue;
+      }
+      say(row, "Asking...");
+      refused = !(await ask(row));
+    }
+    running = false;
+    again.disabled = false;
+  };
+
+  const modal = createModal(
+    "Fetch new activities",
+    div({ class: "fetch-services" }, [
+      p(
+        {},
+        "Asks each service for activities from the last 30 days which aren't here yet. This can take a few minutes, and carries on if this window is closed.",
+      ),
+      div({ class: "__rows", role: "status" }, rows.map((row) => row.node)),
+    ]),
+    [],
+    { primary: again },
+  );
+  modal.classList.add("--medium");
+  again.addEventListener("click", run);
+  run();
+  return modal;
+}
+
 class FileUploader {
   constructor(hooks) {
     this.queue = [];
@@ -1756,6 +1859,10 @@ class ActivityInspector {
 
     this.rows.forEach((row, rowId) => {
       row.classList.toggle("--active", rowId === activeId);
+      // The one which was chosen stays marked while the pointer is on
+      // another
+      row.classList.toggle("--selected", rowId === this.selected);
+      row.setAttribute("aria-pressed", String(rowId === this.selected));
     });
   }
 
@@ -2137,6 +2244,38 @@ class UploadButton {
   }
 }
 
+// The map's button for fetching new activities from the services the server
+// has keys for
+class FetchButton {
+  constructor(sources, onAdded) {
+    this.sources = sources;
+    this.onAdded = onAdded;
+  }
+
+  onAdd(_map) {
+    const { div, button } = createElement;
+    const btn = button({ title: "Fetch new activities" });
+    // A tray with an arrow into it, drawn as the upload button's page is
+    btn.innerHTML = `
+        <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M50 20V60M34 46L50 62L66 46"/>
+            <path d="M24 64V74C24 78.4183 27.5817 82 32 82H68C72.4183 82 76 78.4183 76 74V64"/>
+        </svg>
+    `;
+
+    return div(
+      {
+        class: "maplibregl-ctrl maplibregl-ctrl-group",
+        contextmenu: (ev) => ev.preventDefault(),
+        click: () => withWriteAccess(() => createFetchModal(this.sources, this.onAdded)),
+      },
+      btn,
+    );
+  }
+
+  onRemove() {}
+}
+
 // What the GPX overlay has to say (eg: about files it couldn't show), as a
 // map control
 class GpxList {
@@ -2265,6 +2404,9 @@ function createHelpModal() {
       : []),
     ...(globalThis.UPLOADS_ENABLED && writeAccess.mode !== "off"
       ? [{ label: "Upload", content: uploadHelpContent() }]
+      : []),
+    ...(fetchSources().length > 0 && writeAccess.mode !== "off"
+      ? [{ label: "Fetch", content: fetchHelpContent() }]
       : []),
     { label: "Editors", content: editorHelpContent() },
     { label: "About", content: aboutHelpContent() },
@@ -2403,6 +2545,19 @@ function filterHelpContent() {
 }
 
 function gradientHelpContent() {
+  // The presets as the Gradient list has them: by name, under the kind of
+  // map each is made for
+  const examples = (theme) =>
+    (globalThis.GRADIENT_PRESETS ?? [])
+      .filter((preset) => preset.theme === theme)
+      .map(
+        (preset) => `<div class="__example">
+        <div class="__name">${presetLabel(preset.name)}</div>
+        <div class="__swatch" style="background-image: ${gradientCss(parseGradient(preset.stops))}"></div>
+      </div>`,
+      )
+      .join("");
+
   return unsafeHTML`<div class="help-content">
     <p>
       The gradient controls the color palette used on the heatmap. It's a simple
@@ -2411,9 +2566,21 @@ function gradientHelpContent() {
     </p>
 
     <p>
-      Colors are written as one of <code>RGB</code>, <code>RRGGBB</code>, or
-      <code>RRGGBBAA</code>. When an alpha value isn't given, it's assumed to
-      be fully opaque.
+      Each layer has its own gradient, set in the window the layer is edited
+      in. The <b>Gradient</b> list has the premade ones, shown below:
+      those under <b>Dark maps</b> are made to be seen on a dark basemap,
+      and those under <b>Light maps</b> on a light one.
+    </p>
+
+    <p>
+      The bar under the list is the gradient, and can be changed. Each box on
+      it is a stop: the count of visits at which a color starts. Colors
+      between two stops are blended. Click the bar to add a stop, and drag a
+      box to move it. Click a box to choose its color, type its count, set its
+      opacity, or remove it. With the keyboard, the arrow keys move the box
+      which has focus (by 10 with Shift), and Delete removes it. Once a
+      gradient has been changed, the list says <b>Custom</b>; choosing a
+      premade one again replaces it.
     </p>
 
     <p>
@@ -2430,33 +2597,27 @@ function gradientHelpContent() {
       the ones visited often are solid.
     </p>
 
-    <div class="__heading">Examples</div>
-    <div class="__examples">
-      <div class="__example">
-        <code>1:FF0000;255:FFFFFF</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, rgb(255 0 0), white)"></div>
-      </div>
-      <div class="__example">
-        <code>1:000;10:fff</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, black, white)"></div>
-      </div>
-      <div class="__example">
-        <code>1:0d0221;10:7b2d8b;50:f7644a</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, rgb(13 2 33), rgb(123 45 139) 18%, rgb(247 100 74))"></div>
-      </div>
-      <div class="__example">
-        <code>1:322bb3;10:9894e5;20:fff</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, rgb(50 43 179), rgb(152 148 229) 47%, white)"></div>
-      </div>
-      <div class="__example">
-        <code>1:FF000080;10:FF0000</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, rgb(255 0 0 / 50%), rgb(255 0 0))"></div>
-      </div>
-      <div class="__example">
-        <code>1:00000077;15:6a040f;40:f00</code>
-        <div class="__swatch" style="background-image: linear-gradient(in oklab to right, rgb(0 0 0 / 47%), rgb(106 4 15) 36%, rgb(255 0 0))"></div>
-      </div>
-    </div>
+    <div class="__heading">Dark maps</div>
+    <div class="__examples">${examples("dark")}</div>
+
+    <div class="__heading">Light maps</div>
+    <div class="__examples">${examples("light")}</div>
+
+    <div class="__heading">Gradients as text</div>
+    <p>
+      Outside this page, a gradient is written as text: in a tile URL
+      (<code>gradient=</code>) and in the <code>--gradient</code> option of
+      the <code>induction</code> commands. That's either the name of a premade
+      one in lowercase (eg: <code>blue-red</code>, <code>viridis-light</code>),
+      or a list of stops such as <code>1:FF0000;255:FFFFFF</code>: each stop
+      is a count, a colon, and a color, with semicolons between stops. Colors
+      are written as one of <code>RGB</code>, <code>RRGGBB</code>, or
+      <code>RRGGBBAA</code>. When an alpha value isn't given, it's assumed to
+      be fully opaque. This page has no box to type one in: the editor above
+      does the same job, and <b>Copy tile URL</b> (with
+      <b>Editor links</b> turned on in the settings) gives a layer's gradient
+      in this form.
+    </p>
   </div>`;
 }
 
@@ -2682,6 +2843,37 @@ function uploadHelpContent() {
   </div>`;
 }
 
+// The services the server can fetch from, as `{ source, name }`: those it
+// has keys for, if it was started with `--fetch`
+function fetchSources() {
+  const sources = globalThis.FETCH_SOURCES;
+  return Array.isArray(sources)
+    ? sources.filter((it) => typeof it?.source === "string" && typeof it?.name === "string")
+    : [];
+}
+
+function fetchHelpContent() {
+  const { div, p, b } = createElement;
+  const names = fetchSources().map(({ name }) => name);
+  return div({ class: "help-content" }, [
+    p({}, [
+      b({}, "Fetch new activities"),
+      ", the button with an arrow into a tray, asks the services this server has keys for (",
+      names.join(", "),
+      ") for activities from the last 30 days which aren't in the heatmap yet. It asks one service after another, and says what each one gave: how many new activities, and how many couldn't be fetched. Those are tried again by the next fetch.",
+    ]),
+    p(
+      {},
+      "The activities are stored in the server's database, so everyone who opens the page sees them in the heatmap. If the server has a passphrase, it's asked for first. A fetch can take a few minutes. Once it has started it's finished by the server, whether or not this page stays open.",
+    ),
+    p({}, [
+      "To go further back than 30 days, or to fetch on a schedule, use ",
+      createElement.code({}, "induction fetch"),
+      " on the server.",
+    ]),
+  ]);
+}
+
 function editorHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
@@ -2691,6 +2883,13 @@ function editorHelpContent() {
       control) or iD, or to copy its XYZ tile URL. Tiles are 256 pixels wide;
       add <code>@2x</code> after <code>{y}</code> for 512 pixel tiles on a
       dense screen.
+    </p>
+
+    <p>
+      Lines are one pixel wide. JOSM scales tiles to fit its own zoom, which
+      thins a line that fine, so the layer sent to JOSM has
+      <code>line=2</code> in its URL for lines two pixels wide. The same can
+      be added to a copied tile URL (<code>&amp;line=2</code>, up to 4).
     </p>
 
     <p>
@@ -4578,6 +4777,13 @@ function iconButton(title, svg, click) {
   return btn;
 }
 
+// A preset's name as it's shown (eg: "blue-red" is Blue/Red, and
+// "viridis-light" is Viridis (Light))
+const presetLabel = (name) =>
+  name
+    .replace(/-light$/, " (Light)")
+    .replace(/(^|-)(.)/g, (_, sep, ch) => (sep && "/") + ch.toUpperCase());
+
 // A <select> of the gradient presets, grouped by the kind of map each
 // suits, with an entry for a gradient which is none of them. "blue-red" is
 // listed as Blue/Red, and "viridis-light" as Viridis (Light).
@@ -4593,12 +4799,7 @@ function createPresetSelect(presetList, attrs = {}) {
         presetList
           .filter((preset) => preset.theme === theme)
           .map((preset) =>
-            option(
-              { value: preset.name },
-              preset.name
-                .replace(/-light$/, " (Light)")
-                .replace(/(^|-)(.)/g, (_, sep, ch) => (sep && "/") + ch.toUpperCase()),
-            ),
+            option({ value: preset.name }, presetLabel(preset.name)),
           ),
       ),
     ),
@@ -4612,6 +4813,9 @@ function createPresetSelect(presetList, attrs = {}) {
 //
 //   fixed       the layer of every activity: it has no name or filter to edit
 //   isNew       a layer which isn't in the list yet, so Save is on from the start
+//   onDuplicate gets `{ name, filter, color, gradient }` for a new layer
+//               started from this one, once this window has closed. null
+//               leaves the button out.
 //   properties  what there is to filter on (`ACTIVITY_PROPERTIES`)
 //   presetList  the gradient presets
 //   themeColor  the preset a layer with no gradient of its own is drawn in
@@ -4632,6 +4836,7 @@ function createLayerEditor(
     check,
     onSave,
     onRemove = null,
+    onDuplicate = null,
     removeDetail = null,
     saved = null,
     onlyHere = false,
@@ -4656,6 +4861,16 @@ function createLayerEditor(
   const saveButton = button({ type: "button", class: "__button --primary" }, "Save");
   const removeButton = onRemove
     ? button({ type: "button", class: "__button --danger" }, "Remove layer")
+    : null;
+  const duplicateButton = onDuplicate
+    ? button(
+        {
+          type: "button",
+          class: "__button --aside",
+          title: "Start a new layer from this one's name, gradient, and filter",
+        },
+        "Duplicate",
+      )
     : null;
 
   // Save is off while the server is asked about the filter
@@ -5149,13 +5364,26 @@ function createLayerEditor(
   const modal = createModal(
     fixed ? layer.name : isNew ? "Add layer" : "Edit layer",
     body,
-    removeButton ? [removeButton] : [],
+    // Remove at the far end, and Duplicate beside it
+    [duplicateButton, removeButton].filter(Boolean),
     // A click beside the window doesn't throw edits away. Cancel and
     // Escape do, as they're asked for.
     { primary: saveButton, closeLabel: "Cancel", keepOnBackdrop: () => dirty() },
   );
   modal.addEventListener("close", () => gradientEditor.destroy());
   saveButton.addEventListener("click", () => save());
+  // The copy starts from what this window shows, edits and all. This layer
+  // is left as it was: the edits go with the copy.
+  duplicateButton?.addEventListener("click", () => {
+    const copy = {
+      name: `${draft.name || defaultLayerName(draft.filter)} copy`,
+      filter: draft.filter || null,
+      color: draft.color,
+      gradient: draft.gradient,
+    };
+    modal.close();
+    onDuplicate(copy);
+  });
   removeButton?.addEventListener("click", () =>
     createConfirmModal(layer.name, removeDetail, () => {
       modal.close();
@@ -5341,8 +5569,8 @@ async function createAddLayerModal({ onFilter, onGpx, full = false, where = null
 //   tileUrl    the layer's tile URL, to show and copy
 //   josm()     sends the layer to JOSM. A promise of null, or of what went wrong.
 //   idHref()   the address which opens iD with the layer, as it is just now
-//   idWarning  something to say when iD is opened (eg: that it may not be
-//              able to load the tiles), or null
+//   idWarning  something to say about opening iD (eg: that it may not be
+//              able to load the tiles), or null. It's shown from the start.
 function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
   const { div, p, a, button, code } = createElement;
 
@@ -5381,7 +5609,7 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
   for (const type of ["pointerdown", "focus", "click"]) {
     idLink.addEventListener(type, () => (idLink.href = idHref()));
   }
-  idLink.addEventListener("click", () => say(idWarning));
+  idLink.addEventListener("click", () => say(null));
 
   const copyButton = button({ type: "button", class: "__action" }, "Copy tile URL");
   copyButton.addEventListener("click", async () => {
@@ -5411,7 +5639,8 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
         idLink,
         p(
           {},
-          "Opens iD on openstreetmap.org at this view, with this layer as the background.",
+          // What may keep it from working is said before it's tried
+          `Opens iD on openstreetmap.org at this view, with this layer as the background.${idWarning ? ` ${idWarning}` : ""}`,
         ),
       ]),
       div({ class: "__item" }, [
@@ -5447,7 +5676,9 @@ function layerHelpContent() {
 
     <p>
       The layers are listed in the order they're drawn, first on top, and can
-      be reordered, hidden, or edited (and removed).
+      be reordered, hidden, or edited (and removed). <b>Duplicate</b>, in
+      the window a layer is edited in, starts a new layer with the same
+      gradient and filter (eg: for another bike in another color).
     </p>
 
     <p>

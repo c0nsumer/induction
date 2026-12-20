@@ -130,6 +130,21 @@ induction activities --filter 'bike = "Gravel bike" && tire_width > 40'
 If the CSV has a column named `Activity Gear` or `Equipment`, "Add layer" on the
 page offers a filter for each value in it.
 
+Activities fetched from intervals.icu or Ride with GPS carry their gear's name
+as `activity_gear` (and its id as `gear_id`). Garmin Connect gives no gear. So
+if your bikes come from a CSV column named `Equipment` and from a fetch, the
+same bike is in `equipment` on some activities and in `activity_gear` on
+others. "Add layer" covers that: where the name is the same in both, it offers
+one filter over the two properties. Where the names differ (eg: "Gravel bike"
+in the CSV, "Salsa Warbird" at the service), write the filter with both:
+
+```
+equipment = "Gravel bike" || activity_gear = "Salsa Warbird"
+```
+
+Or name the CSV column `Activity Gear` and use the service's names in it, so
+that there is one property.
+
 How the CSV is read:
 
 - `filename`: the activity file's path, relative to the directory the CSV is in.
@@ -478,6 +493,23 @@ rate, power, and cadence figures come from Ride with GPS.
 > As the trips are your own, they include the parts inside your Ride with GPS
 > privacy zones. To hide places in Induction, use
 > [masks](heatmaps.md#privacy) or `--trim`.
+
+## Fetching from the page
+
+With `serve --fetch`, write access, and the keys of at least one service in the
+server's environment, the page has a "Fetch new activities" button on the map.
+It asks each service which has keys for the last 30 days, one service after
+another, and says what each one gave. The page is told which services have
+keys, and never a key.
+
+A fetch which has started is finished by the server, whether or not the page
+(or the `curl` which asked) waits for it. From the page, the other services are
+only asked while the page stays open.
+
+`POST /fetch/{source}` answers a line of text (eg: `ingested 3 activities`). To
+a request with `Accept: application/json` it answers
+`{"added": 3, "failed": 0}`, or `{"error": "..."}`. The status codes are the
+same either way.
 
 ## Scheduled fetches
 
