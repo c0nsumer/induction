@@ -31,11 +31,11 @@ API. See [Docker](docker.md) to run the server in a container.
   asks before it removes anything.
 
   <img src="images/edit-layer.png" alt="The Edit layer window: a name, a gradient, and a filter built from two conditions" width="500">
-- Saved layers: a saved layer is kept in the database, and everyone who opens
+- Saved layers: a saved layer is stored in the database, and everyone who opens
   the page gets it. It starts hidden in a browser which hasn't had it before,
   other than "All activities". Whether a layer is hidden is each browser's own,
   and is never saved. A layer marked with one person (an icon) isn't
-  shared: it is kept in that browser. It isn't shown to anyone else, or on your
+  shared: it is stored in that browser. It isn't shown to anyone else, or on your
   other devices. With write access, new layers are saved, changes to saved
   layers are saved as they're made, and the Edit layer window has a "Save for
   everyone" box. Without it, saved layers can be
@@ -129,17 +129,17 @@ That URL holds this server's address, and the layer's filter and dates. Because
 `openstreetmap.org` is HTTPS, browsers only let iD load tiles when Induction is
 served over HTTPS or on `localhost` (`127.0.0.1` / `[::1]`).
 
-The view (map position, layers, dates, and basemap) is kept in the browser's
+The view (map position, layers, dates, and basemap) is stored in the browser's
 local storage, and comes back when the page is opened again. So are the
 settings and the saved basemaps. The page address doesn't change as the map
 moves. If two tabs are open, the view that changed last is
-the one that's kept.
+the one that's stored.
 
 If two tabs or two browsers change the saved layers at once, both changes are
 kept: each sends only what it changed, on top of what the server has by then. A
 layer removed in one isn't put back by the other. If it was being edited there,
 it stays in that browser, and isn't shared. If the server has no saved layers at
-all (eg: a new database), the ones a browser had are kept there, not shared,
+all (eg: a new database), the ones a browser had stay stored there, not shared,
 and All activities goes back to its default gradient.
 
 The view also holds which layers are saved ones, whether each is hidden, and
@@ -148,7 +148,7 @@ with write access saves the default order for new visitors). A browser asks for
 the saved layers when the page opens and when you return to its tab. The page
 ignores `shown` in the saved records, and always sends it as `true` for
 "All activities" and `false` for the rest. The
-passphrase is kept in the tab's session storage, and nowhere else.
+passphrase is stored in the tab's session storage, and nowhere else.
 
 These `serve` flags turn on optional parts:
 
@@ -289,7 +289,7 @@ Too Many Requests` until a wait has passed. The `Retry-After` header says how
 many seconds are left. The wait is 1 second after the first wrong passphrase,
 and doubles with each one after that, up to 5 minutes. An attempt during the
 wait isn't checked, and doesn't make the wait longer. A right passphrase after
-the wait starts it over at 1 second. The wait is kept in memory, so a restart
+the wait starts it over at 1 second. The wait is held in memory, so a restart
 clears it.
 
 `POST /api/unlock` checks a passphrase, and does nothing else. It answers `204
@@ -311,7 +311,7 @@ by default), anyone who can reach the proxy can write, with a program such as
 
 ## Saved layers
 
-The web page keeps layers which aren't shared in the browser. Saved layers are
+The web page stores layers which aren't shared in the browser. Saved layers are
 the same records, stored in the database and shown to every visitor. Reading
 them is never gated, and saving them needs write access.
 
@@ -323,7 +323,7 @@ them is never gated, and saving them needs write access.
   version.
 
 The version is 0 until the layers are first saved, and goes up by one with
-each save. It's kept in the database, so it survives a restart. It lets two
+each save. It's stored in the database, so it survives a restart. It lets two
 tabs (or two people) save without one quietly undoing the other:
 
 - If the body has a `version`, the list is saved only if that's the version
@@ -353,7 +353,7 @@ Each layer is:
   `color` and `gradient` can be set. With neither, the page uses the default
   for the theme.
 - `shown`: `true` or `false`. The page doesn't use it: whether a layer is
-  shown is each visitor's own choice, kept in their browser. It's here for
+  shown is each visitor's own choice, stored in their browser. It's here for
   other programs that read the list.
 
 Every field of a layer must be there, and no others. A list has at most 33

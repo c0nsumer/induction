@@ -394,7 +394,7 @@
     } catch (err) {
       showProblem(
         /webgl/i.test(err.message)
-          ? "The map can't be drawn, as WebGL isn't available in this browser. Check that graphics (hardware) acceleration is on in the browser's settings, then reload the page."
+          ? "The map needs WebGL, which isn't available in this browser. Turn on graphics (hardware) acceleration in the browser's settings, then reload the page."
           : "The map couldn't be started. Reload the page to try again.",
       );
       throw err;

@@ -228,7 +228,7 @@ function watchServer({ status, onBack, onChange, suspect }) {
     const words = away
       ? "Can't reach the server. Trying again..."
       : restarted
-        ? "The server was restarted, so this page may be out of date."
+        ? "The server restarted. This page may be out of date."
         : note;
     // Only a change is written: a screen reader may say it again otherwise
     if (text.textContent !== words) text.textContent = words;
@@ -991,7 +991,7 @@ function createGpxEditor(file, { onSave, onZoom, onRemove }) {
     },
     [
       p({ class: "__about" }, [
-        `A GPX file with ${new Intl.NumberFormat().format(file.points)} points. It's shown until the page is reloaded, and isn't sent to the server. `,
+        `A GPX file with ${new Intl.NumberFormat().format(file.points)} points. Shown until the page is reloaded, and not sent to the server. `,
         span({ class: "modal-link", role: "button", tabindex: 0, id: "gpx-zoom", click: () => onZoom() }, "Zoom to it"),
       ]),
       div({ class: "form-row" }, [label({ for: "gpx-name" }, "Name"), nameInput]),
@@ -1141,11 +1141,11 @@ class ImageExport {
 
     const { div, span, button } = createElement;
     const hint = div({ class: "select-hint", role: "status" }, [
-      span({}, "Drag on the map to select an area to render"),
+      span({}, "Drag on the map to select an area"),
       button(
         {
           type: "button",
-          title: "Make an image of the part of the map on the screen",
+          title: "Make the image from the current view",
           click: () => {
             cleanup();
             this.renderVisible(map);
@@ -1381,13 +1381,13 @@ class ShareButton {
       item(
         "copy-view-link",
         "Copy link",
-        "Copy a link which opens this page at this part of the map",
+        "Copy a link to this view",
         () => this.copy(),
       ),
       item(
         "export-image",
         "Export heatmap image",
-        "Make an image of the heatmap, of an area you select or of what is on the screen",
+        "Save the heatmap as an image, from a selected area or the current view",
         () => {
           this.close();
           imageExport.start(map);
@@ -4694,7 +4694,7 @@ function createLayerEditor(
       ? null
       : div({ class: "form-row" }, [
           label({ for: "layer-saved" }, "Sharing"),
-          label({ class: "__check", title: "Keep this layer in the database, where everyone who opens the page gets it" }, [
+          label({ class: "__check", title: "Save this layer on the server, for everyone who opens the page" }, [
             savedBox,
             span({}, "Save for everyone"),
           ]),
@@ -4746,7 +4746,7 @@ function createLayerEditor(
     // Longer than the server takes: said here, without asking it
     const answer =
       draft.filter.length > LAYER_FILTER_MAX
-        ? { warning: `This filter is too long: ${draft.filter.length} characters, and the most is ${LAYER_FILTER_MAX}.` }
+        ? { warning: `This filter is too long: ${draft.filter.length} characters (the limit is ${LAYER_FILTER_MAX}).` }
         : await check(draft.filter || null);
     // A slow answer for an older draft
     if (request !== checkRequest) return answer;
@@ -4981,12 +4981,12 @@ function createLayerEditor(
 
   const nothing = p(
     {},
-    "There is nothing to filter on yet. Properties come from the activities that have been imported.",
+    "Nothing to filter on yet. Properties come from imported activities.",
   );
 
   const unshowable = p(
     { class: "__unshowable" },
-    "This filter can't be shown as a list of conditions. Edit it in the box.",
+    "This filter can't be shown as conditions. Edit it in the box.",
   );
 
   function render() {
@@ -5079,7 +5079,7 @@ function createLayerEditor(
 
   const body = fixed
     ? div({ class: "layer-editor settings" }, [
-        p({ class: "__about" }, "Every activity, in the dates the view is set to. This layer is always in the list."),
+        p({ class: "__about" }, "Every activity in the chosen dates. This layer can't be removed."),
         gradientRow,
       ])
     : div({ class: "layer-editor settings" }, [
@@ -5369,12 +5369,12 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
         idLink,
         p(
           {},
-          "Opens the iD editor on openstreetmap.org at this part of the map, with this layer as its background.",
+          "Opens iD on openstreetmap.org at this view, with this layer as the background.",
         ),
       ]),
       div({ class: "__item" }, [
         copyButton,
-        p({}, ["For any other program which uses tile URLs: ", code({}, tileUrl)]),
+        p({}, ["Tile URL for other programs: ", code({}, tileUrl)]),
       ]),
       message,
     ]),
@@ -5409,18 +5409,18 @@ function layerHelpContent() {
     </p>
 
     <p>
-      A saved layer is kept in the database, and everyone who opens the page
+      A saved layer is stored in the database, and everyone who opens the page
       gets it, hidden until they show it (other than <b>All
       activities</b>). A layer marked with one person ${PERSON_ICON} isn't
-      shared: it's kept in this browser's local storage.
+      shared: it's stored in this browser's local storage.
     </p>
 
     <p>
       ${
         writeAccess.mode === "passphrase"
-          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are kept in local storage."
+          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are stored in local storage."
           : writeAccess.mode === "open"
-            ? "New layers are saved for everyone. Uncheck the <b>Save for everyone</b> box to keep one in local storage instead. Changes are saved wherever the layer is."
+            ? "New layers are saved for everyone. Uncheck the <b>Save for everyone</b> box to store one in local storage instead. Changes are saved wherever the layer is."
             : "This server doesn't accept changes from the web, so saved layers can be hidden and moved for this browser, but not changed or removed, and new layers are stored in local storage."
       }
     </p>
@@ -5454,7 +5454,7 @@ function layerHelpContent() {
     </p>
 
     <p>
-      The layers, the dates, the basemap, and where the map was left are kept
+      The layers, the dates, the basemap, and where the map was left are stored
       in the browser's local storage for use on each visit.
     </p>
   </div>`;

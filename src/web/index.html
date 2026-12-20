@@ -66,7 +66,7 @@
                                 <label id="layers-label">Layers</label>
                                 <div class="layer-links">
                                     <span class="small-button" id="zoom-extents" role="button" tabindex="0"
-                                        title="Move the map to show everything in the layers that are not hidden">Zoom to visible layers</span>
+                                        title="Fit the map to the visible layers">Zoom to visible layers</span>
                                     <span class="small-button" id="add-layer" role="button" tabindex="0">Add layer</span>
                                 </div>
                                 <div class="layer-list" id="layer-list" role="group" aria-labelledby="layers-label"></div>
@@ -79,7 +79,7 @@
                             <div class="form-row">
                                 <label for="dates-select">Dates</label>
                                 <select id="dates-select"
-                                    title="Show activities from these days, in every layer. Days are in UTC">
+                                    title="Show activities from these days (UTC), in every layer">
                                     <option value="all">All dates</option>
                                     <option value="7-days">Last 7 days</option>
                                     <option value="30-days">Last 30 days</option>
@@ -156,7 +156,7 @@
                 </span>
             </div>
             <label class="option"
-                title="The + and - buttons on the map. The mouse wheel, a pinch, and the keyboard zoom without them">
+                title="Show + and - buttons on the map. The mouse wheel, pinch, and keyboard always zoom">
                 <span>Zoom buttons</span>
                 <span class="pill">
                     <input type="checkbox" role="switch" name="zoom">
@@ -171,7 +171,7 @@
                 </span>
             </label>
             <div class="option" role="radiogroup" aria-labelledby="start-label"
-                title="Where the map is when this page is opened">
+                title="Where the map opens">
                 <span id="start-label">Starting view</span>
                 <span class="pill">
                     <label><input type="radio" name="start" value="last"><span>Last view</span></label>
@@ -179,7 +179,7 @@
                 </span>
             </div>
             <div class="option" role="radiogroup" aria-labelledby="units-label"
-                title="For the activities listed when the map is clicked, and to start a filter with">
+                title="Units for activity details and new filters">
                 <span id="units-label">Units</span>
                 <span class="pill">
                     <label><input type="radio" name="units" value="metric"><span>Metric</span></label>
@@ -187,7 +187,7 @@
                 </span>
             </div>
             <label class="option"
-                title="Give each layer a button for adding it to JOSM, opening it in iD, or copying its tile URL">
+                title="Add a button to each layer for JOSM, iD, and its tile URL">
                 <span>Editor links</span>
                 <span class="pill">
                     <input type="checkbox" role="switch" name="editors">
@@ -444,7 +444,7 @@
         } catch (error) {
             stopWithoutMap(
                 /webgl/i.test(error.message)
-                    ? "The map can't be drawn, as WebGL isn't available in this browser. Check that graphics (hardware) acceleration is on in the browser's settings, then reload the page."
+                    ? "The map needs WebGL, which isn't available in this browser. Turn on graphics (hardware) acceleration in the browser's settings, then reload the page."
                     : "The map couldn't be started. Reload the page to try again.",
                 error,
             );
@@ -798,14 +798,14 @@
                 // How many are drawn isn't known (eg: the layers' filters
                 // are too long together to ask about as one)
                 nodes.activityCount.innerText = `${fmt.format(total)} ${noun} in the database`;
-                nodes.activityCount.title = "How many of them the map is showing couldn't be counted.";
+                nodes.activityCount.title = "Couldn't count how many are shown.";
             } else {
                 nodes.activityCount.innerText =
                     +drawn === total
                         ? `${fmt.format(total)} ${noun}`
                         : `${fmt.format(+drawn)} of ${fmt.format(total)} ${noun} shown`;
                 nodes.activityCount.title =
-                    "Activities in the dates and in a layer that is shown, of every activity in the database.";
+                    "Activities in the chosen dates and visible layers, out of all in the database.";
             }
             // What is wrong with the dates, if anything is
             const warning = inDates.warning ?? all.warning;
@@ -950,7 +950,7 @@
         function showLayerMessage(text = "") {
             const waiting =
                 unsentLayers && !writeAccess.canWrite && writeAccess.mode === "passphrase"
-                    ? "Changes to saved layers haven't been saved. Unlock to save them."
+                    ? "Unlock to save your changes to saved layers."
                     : "";
             nodes.layerMessage.textContent = text || waiting;
         }
@@ -992,7 +992,7 @@
                 // back. It stays, as this browser's own.
                 const names = options.layers.filter((layer) => orphans.includes(layer.id)).map((layer) => `“${layer.name}”`);
                 if (names.length > 0) {
-                    notice = `${names.join(", ")} ${names.length > 1 ? "were" : "was"} removed from the saved layers elsewhere, and ${names.length > 1 ? "are" : "is"} kept in this browser.`;
+                    notice = `${names.join(", ")} ${names.length > 1 ? "were" : "was"} removed from the server. ${names.length > 1 ? "They're" : "It's"} stored in this browser.`;
                 }
                 const { layers, saved } = reconcileLayers(
                     options.layers,
@@ -1065,7 +1065,7 @@
                         if (status === 401) writeAccess.lock();
                         return showLayerMessage(
                             status === 401
-                                ? "The server didn't take the passphrase. Unlock to save your changes."
+                                ? "The passphrase no longer works. Unlock again to save your changes."
                                 : `Not saved. ${problem}`,
                         );
                     }
@@ -1388,7 +1388,7 @@
                     const grip = button({
                         type: "button",
                         class: "__grip",
-                        title: "Drag to reorder. With the keyboard: the up and down arrow keys.",
+                        title: "Drag to reorder, or use the up and down arrow keys.",
                         "aria-label": `Reorder ${name}: ${i + 1} of ${rows.length}, from the top`,
                         "data-layer-control": `move-${control}`,
                         pointerdown: (ev) => dragLayer(ev, key, row),
@@ -1416,7 +1416,7 @@
                         class: "__tag --icon",
                         role: "img",
                         "aria-label": "Not shared",
-                        title: "Not shared. This layer is kept in this browser, and only you see it.",
+                        title: "Not shared. Only in this browser.",
                     });
                     ownTag.innerHTML = PERSON_ICON;
                     const points = file ? new Intl.NumberFormat().format(file.points) : null;
@@ -1424,7 +1424,7 @@
                         {
                             type: "button",
                             class: "__name",
-                            title: `${layer ? (layer.filter ?? "Every activity") : `A GPX file being viewed, until the page is reloaded (${points} points)`}. Click to ${shown ? "hide" : "show"} it.`,
+                            title: `${layer ? (layer.filter ?? "Every activity") : `GPX file, shown until the page is reloaded (${points} points)`}. Click to ${shown ? "hide" : "show"} it.`,
                             "aria-pressed": String(shown),
                             "data-layer-control": `name-${control}`,
                             click: toggle,
@@ -1436,9 +1436,9 @@
                                 style: { background: file ? file.color : stops?.length ? gradientCss(stops) : "none" },
                             }),
                             // Shown after the name (see `.__tag`)
-                            file ? span({ class: "__tag", title: "A GPX file being viewed, until the page is reloaded" }, "GPX") : null,
+                            file ? span({ class: "__tag", title: "GPX file, shown until the page is reloaded" }, "GPX") : null,
                             broken
-                                ? span({ class: "__tag --problem", title: "The server can't read this layer's filter, so nothing is drawn. Edit the layer to put it right." }, "Filter")
+                                ? span({ class: "__tag --problem", title: "The server can't read this layer's filter. Edit the layer to fix it." }, "Filter")
                                 : null,
                             own
                                 ? ownTag
@@ -1587,7 +1587,7 @@
                     // browser's own
                     if (!options.layers.some((other) => other.id === id)) {
                         id = addLayer({ ...layer, ...props }, false);
-                        return showLayerMessage(`“${props.name}” was removed from the saved layers elsewhere, and is kept in this browser.`);
+                        return showLayerMessage(`“${props.name}” was removed from the server. It's stored in this browser.`);
                     }
                     updateLayer(id, props);
                     if (saved != null) saveLayer(id, saved);
@@ -1595,7 +1595,7 @@
                 // The one fact worth adding before a layer is removed
                 removeDetail:
                     !fixed && !draft && isSaved(id) && writeAccess.canWrite
-                        ? "It's a saved layer: it will be removed from the server, for everyone."
+                        ? "Removes it from the server, for everyone."
                         : null,
                 onRemove:
                     fixed || draft
