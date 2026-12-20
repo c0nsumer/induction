@@ -350,22 +350,52 @@ fn script_json(json: &str) -> String {
     json.replace('<', "\\u003c")
 }
 
-async fn index(
-    State(AppState {
+async fn index(State(state): State<AppState>) -> impl IntoResponse {
+    let fetch_sources = state.fetch_sources();
+    let AppState {
         config,
         db,
         db_config,
         kept,
         ..
-    }): State<AppState>,
-) -> impl IntoResponse {
+    } = state;
     // The queries read every activity. Off the async worker threads with
     // them, as with everything else which reads the database.
     blocking_response(move || match db_config.for_request() {
-        Ok(db_config) => index_html(&config, &db, &db_config, &kept).into_response(),
+        Ok(db_config) => {
+            index_html(&config, &db, &db_config, &kept, &fetch_sources).into_response()
+        }
         Err(status) => status.into_response(),
     })
     .await
+}
+
+/// The services `/fetch/{source}` takes, with the name each goes by on the
+/// page.
+const FETCH_SOURCES: [(&str, &str); 3] = [
+    ("intervals.icu", "intervals.icu"),
+    ("garmin", "Garmin"),
+    ("ridewithgps", "Ride with GPS"),
+];
+
+impl AppState {
+    /// The services the page can ask for new activities: those with keys in
+    /// the environment, if `serve --fetch` is on. As `(source, name)`.
+    fn fetch_sources(&self) -> Vec<(&'static str, &'static str)> {
+        if !self.config.routes.fetch {
+            return Vec::new();
+        }
+        let has_keys = [
+            self.intervals_icu.is_some(),
+            self.garmin.is_some(),
+            self.ridewithgps.is_some(),
+        ];
+        FETCH_SOURCES
+            .into_iter()
+            .zip(has_keys)
+            .filter_map(|(source, has_keys)| has_keys.then_some(source))
+            .collect()
+    }
 }
 
 fn index_html(
@@ -373,6 +403,7 @@ fn index_html(
     db: &Database,
     db_config: &DbConfig,
     kept: &KeptAnswers,
+    fetch_sources: &[(&str, &str)],
 ) -> impl IntoResponse + use<> {
     let index_file = StaticAsset::get("index.html").expect("missing file");
     let html = std::str::from_utf8(&index_file.data).expect("valid utf8");
@@ -416,6 +447,7 @@ fn index_html(
             globalThis.MAX_ZOOM = {};
             globalThis.WRITE_ACCESS = {};
             globalThis.SERVER_STARTED = {};
+            globalThis.FETCH_SOURCES = {};
         ",
             config.routes.upload,
             config.routes.render,
@@ -432,6 +464,13 @@ fn index_html(
             serde_json::Value::from(config.write_access.name()),
             // See `server_started`.
             serde_json::Value::from(server_started()),
+            // What "Fetch new activities" asks, if anything. Never a key.
+            serde_json::Value::from(
+                fetch_sources
+                    .iter()
+                    .map(|(source, name)| serde_json::json!({ "source": source, "name": name }))
+                    .collect::<Vec<_>>()
+            ),
         )
         .as_str(),
     );
@@ -1590,11 +1629,17 @@ struct FetchQueryParams {
 /// Fetch a single named source, ingesting any new activities. Returns `None` if
 /// the source is unknown or has no credentials configured.
 async fn run_fetch(state: &AppState, source: &str, lookback: u32) -> Option<Result<FetchSummary>> {
+    // One fetch at a time. A fetch decides what's new before it downloads
+    // anything, so two which run together both download everything, and both
+    // count it as theirs. The second to arrive waits here, and then finds
+    // what the first one stored.
+    let _running = state.fetch_lock.lock().await;
+
     let db_config = match state.db_config.get() {
         Ok(db_config) => db_config,
         Err(err) => return Some(Err(err)),
     };
-    match source {
+    let fetched = match source {
         "intervals.icu" => {
             let auth = state.intervals_icu.as_ref()?;
             let client = IntervalsIcuClient::new(auth);
@@ -1610,7 +1655,22 @@ async fn run_fetch(state: &AppState, source: &str, lookback: u32) -> Option<Resu
             Some(client.fetch(&state.db, &db_config, lookback).await)
         }
         _ => None,
+    };
+    if let Some(Ok(summary)) = &fetched
+        && summary.added > 0
+    {
+        state.db.refresh_statistics();
     }
+    fetched
+}
+
+/// Whether whoever asked wants the answer as JSON (the page does). Anything
+/// else, a script with `curl` say, gets a line of text.
+fn wants_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|accept| accept.to_str().ok())
+        .is_some_and(|accept| accept.contains("application/json"))
 }
 
 async fn fetch_source(
@@ -1629,18 +1689,49 @@ async fn fetch_source(
         Some(Err(message)) => return (StatusCode::BAD_REQUEST, message).into_response(),
     };
 
-    // One fetch at a time. A fetch decides what's new before it downloads
-    // anything, so two which run together both download everything, and both
-    // count it as theirs. The second to arrive waits here, and then finds
-    // what the first one stored.
-    let _running = state.fetch_lock.lock().await;
+    // A fetch can take minutes, and whoever asked may be gone before it's
+    // done (eg: the page was closed). On a task of its own it runs to its
+    // end all the same, where a request which is dropped would stop partway.
+    let task = {
+        let state = state.clone();
+        let source = source.clone();
+        tokio::spawn(async move { run_fetch(&state, &source, lookback_days).await })
+    };
+    let fetched = match task.await {
+        Ok(fetched) => fetched,
+        Err(err) => Some(Err(anyhow::anyhow!("the fetch stopped: {err}"))),
+    };
 
-    let fetched = run_fetch(&state, &source, lookback_days).await;
-    if let Some(Ok(summary)) = &fetched
-        && summary.added > 0
-    {
-        state.db.refresh_statistics();
+    if wants_json(&headers) {
+        let (status, body) = match &fetched {
+            Some(Ok(FetchSummary { added, failed })) => (
+                if *failed == 0 {
+                    StatusCode::OK
+                } else {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                },
+                serde_json::json!({ "added": added, "failed": failed }),
+            ),
+            Some(Err(e)) => {
+                tracing::error!("{source} fetch failed: {e}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    serde_json::json!({ "error": "fetch failed" }),
+                )
+            }
+            None => (
+                StatusCode::NOT_FOUND,
+                serde_json::json!({ "error": "unknown or unconfigured source" }),
+            ),
+        };
+        if let Some(Ok(FetchSummary { failed, .. })) = &fetched
+            && *failed > 0
+        {
+            tracing::error!("{source} fetch failed for {failed} activities");
+        }
+        return (status, axum::Json(body)).into_response();
     }
+
     let answer = match fetched {
         Some(Ok(FetchSummary { added, failed: 0 })) => {
             (StatusCode::OK, format!("ingested {added} activities"))
@@ -3118,6 +3209,64 @@ mod tests {
             );
             assert!(!html.contains("sesame"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_page_is_told_which_services_can_be_fetched() {
+        // No keys in a test: there is nothing to ask, fetch route or not.
+        let router = write_router(Database::memory().unwrap(), open_access());
+        let (_, _, html) = send(&router, "GET", "/", &[], "").await;
+        assert!(inline_scripts(&html).any(|s| s.contains("globalThis.FETCH_SOURCES = [];")));
+
+        // With keys, the page gets the names, and nothing of the keys.
+        let db = Database::memory().unwrap();
+        let config = Config {
+            cors: false,
+            write_access: open_access(),
+            routes: RouteConfig {
+                tiles: true,
+                upload: false,
+                render: false,
+                fetch: true,
+                inspect: false,
+            },
+        };
+        let db_config = db.load_config().unwrap();
+        let response = index_html(
+            &config,
+            &db,
+            &db_config,
+            &KeptAnswers::default(),
+            &[("garmin", "Garmin")],
+        )
+        .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&body);
+        let line = r#"globalThis.FETCH_SOURCES = [{"name":"Garmin","source":"garmin"}];"#;
+        assert!(inline_scripts(&html).any(|s| s.contains(line)), "{html}");
+    }
+
+    #[tokio::test]
+    async fn test_fetch_answers_json_when_asked() {
+        let router = write_router(Database::memory().unwrap(), open_access());
+        let (status, headers, body) = send(
+            &router,
+            "POST",
+            "/fetch/garmin",
+            &[("accept", "application/json")],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers["content-type"], "application/json");
+        assert_eq!(body, r#"{"error":"unknown or unconfigured source"}"#);
+
+        // A script which asks for nothing gets the line of text it always did.
+        let (status, _, body) = send(&router, "POST", "/fetch/garmin", &[], "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, "unknown or unconfigured source: garmin");
     }
 
     fn tiles_router(db: Database) -> Router {

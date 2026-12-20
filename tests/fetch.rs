@@ -1404,6 +1404,58 @@ fn fetch_endpoint_reports_failed_activities() {
     assert!(server.is_running());
 }
 
+/// What the page's "Fetch new activities" goes by: which services it's told
+/// it can ask, and the answer in JSON.
+#[test]
+fn fetch_endpoint_answers_the_page_in_json() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("db.sqlite3");
+
+    let garmin = garmin_mock(Garmin {
+        activities: (1..=5).map(|id| garmin_activity(id, "cycling")).collect(),
+        download: Box::new(|id| (id == 3).then(|| Reply::status(500, "oops"))),
+    });
+    let url = garmin.url();
+    let mut server = Server::start(
+        &db,
+        &["serve", "--fetch"],
+        &[
+            ("GARMIN_API_KEY", GARMIN_KEY),
+            ("INDUCTION_GARMIN_URL", &url),
+        ],
+    )
+    .unwrap();
+
+    // Only the service with a key is named, and the key isn't.
+    let page = server.get("/").text();
+    assert!(
+        page.contains(r#"globalThis.FETCH_SOURCES = [{"name":"Garmin","source":"garmin"}];"#),
+        "{page}"
+    );
+    assert_no_secrets(&page, "the page");
+
+    let json = [("Accept", "application/json")];
+    let res = server.post("/fetch/garmin", &json, "");
+    assert_eq!(
+        (res.status, res.text().as_str()),
+        (500, r#"{"added":4,"failed":1}"#)
+    );
+    assert_eq!(res.header("content-type"), Some("application/json"));
+    let res = server.post("/fetch/nowhere", &json, "");
+    assert_eq!(
+        (res.status, res.text().as_str()),
+        (404, r#"{"error":"unknown or unconfigured source"}"#)
+    );
+    assert_eq!(server.get("/api/activity-count").text(), "4");
+    assert!(server.is_running());
+    drop(server);
+
+    // Without `--fetch` there is nothing for the page to ask.
+    let server = Server::start(&db, &["serve"], &[("GARMIN_API_KEY", GARMIN_KEY)]).unwrap();
+    let page = server.get("/").text();
+    assert!(page.contains("globalThis.FETCH_SOURCES = [];"), "{page}");
+}
+
 /// Fetches asked for at the same time run one after another, so that each
 /// activity is downloaded and counted once.
 #[test]
