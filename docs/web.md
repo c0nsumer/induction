@@ -54,7 +54,12 @@ API. See [Docker](docker.md) to run the server in a container.
   layers are saved as they're made, and the Edit layer window has a "Save for
   everyone" box. Without it, saved layers can be
   hidden and moved for that browser, but not changed or removed, and new layers
-  aren't shared.
+  aren't shared. The page says so where a layer is made: the Add layer window
+  says where a new layer is stored, the window a layer is edited in has a
+  "Sharing" line ("Stored in this browser only", with a button to unlock if the
+  server has a passphrase), and the panel says where the layer went once it's
+  saved. To share one of those later, unlock, edit it, and check "Save for
+  everyone".
 - Unlock: the lock button at the top of the panel, shown if the server has
   a passphrase (see [Write access](#write-access)). It asks for the
   passphrase, which also covers uploads from the page. The page stays unlocked

@@ -4634,6 +4634,8 @@ function createLayerEditor(
     onRemove = null,
     removeDetail = null,
     saved = null,
+    onlyHere = false,
+    onUnlock = null,
   },
 ) {
   const { div, p, span, label, input, textarea, select, option, button } = createElement;
@@ -4648,7 +4650,7 @@ function createLayerEditor(
   };
   // A filter which is only spelled in another way is no change
   const state = () => JSON.stringify({ ...draft, filter: canonicalFilter(draft.filter) });
-  const original = state();
+  let original = state();
   const dirty = () => isNew || state() !== original;
 
   const saveButton = button({ type: "button", class: "__button --primary" }, "Save");
@@ -4684,21 +4686,58 @@ function createLayerEditor(
   // Kept in the database, or only in this browser
 
   const savedBox = input({ id: "layer-saved", type: "checkbox" });
-  savedBox.checked = draft.saved === true;
   savedBox.addEventListener("change", () => {
     draft.saved = savedBox.checked;
     changed();
   });
-  const savedRow =
-    saved == null
-      ? null
-      : div({ class: "form-row" }, [
-          label({ for: "layer-saved" }, "Sharing"),
-          label({ class: "__check", title: "Save this layer on the server, for everyone who opens the page" }, [
-            savedBox,
-            span({}, "Save for everyone"),
-          ]),
-        ]);
+  // Who can't save is told where the layer is kept, and how that's changed
+  // if a passphrase does it. Unlocked from here, the row becomes the choice.
+  const unlockLink = onUnlock
+    ? span({ class: "small-button", role: "button", tabindex: 0 }, "Unlock to save for everyone")
+    : null;
+  const unlock = () =>
+    onUnlock((saved) => {
+      const was = dirty();
+      onlyHere = false;
+      draft.saved = saved;
+      // Unlocking is no change to the layer
+      if (!was) original = state();
+      showSaved();
+      changed();
+      if (saved != null) savedBox.focus();
+    });
+  unlockLink?.addEventListener("click", unlock);
+  unlockLink?.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    ev.preventDefault();
+    unlock();
+  });
+  const savedRow = div({ class: "form-row" });
+  const showSaved = () => {
+    savedBox.checked = draft.saved === true;
+    savedRow.hidden = draft.saved == null && !onlyHere;
+    if (draft.saved != null) {
+      return savedRow.replaceChildren(
+        label({ for: "layer-saved" }, "Sharing"),
+        label({ class: "__check", title: "Save this layer on the server, for everyone who opens the page" }, [
+          savedBox,
+          span({}, "Save for everyone"),
+        ]),
+      );
+    }
+    const icon = span({ class: "__icon" });
+    icon.innerHTML = PERSON_ICON;
+    savedRow.replaceChildren(
+      // Not a label: there is nothing here to set
+      span({ class: "__label" }, "Sharing"),
+      div({ class: "__only-here", id: "layer-only-here" }, [
+        icon,
+        span({}, "Stored in this browser only."),
+        unlockLink ?? span({}, "This server doesn't accept changes from the web."),
+      ]),
+    );
+  };
+  showSaved();
 
   // Gradient
 
@@ -5081,6 +5120,7 @@ function createLayerEditor(
     ? div({ class: "layer-editor settings" }, [
         p({ class: "__about" }, "Every activity in the chosen dates. This layer can't be removed."),
         gradientRow,
+        savedRow,
       ])
     : div({ class: "layer-editor settings" }, [
         div({ class: "form-row" }, [label({ for: "layer-name" }, "Name"), nameInput]),
@@ -5149,7 +5189,7 @@ const effortStarters = () => [
 // be empty. `onGpx` is for GPX files to view,
 // which are layers too. With `full`, there are as many heatmap layers as
 // there may be.
-async function createAddLayerModal({ onFilter, onGpx, full = false }) {
+async function createAddLayerModal({ onFilter, onGpx, full = false, where = null }) {
   const { div, button, details, summary } = createElement;
   const fmt = new Intl.NumberFormat();
 
@@ -5273,6 +5313,8 @@ async function createAddLayerModal({ onFilter, onGpx, full = false }) {
   const modal = createModal(
     "Add layer",
     div({ class: "property-table --pick" }, [
+      // Where a new heatmap layer is kept, before one is started
+      where && !full ? div({ class: "__where" }, where) : [],
       div({ class: "__section" }, [
         div({ class: "__header __row" }, "Start from"),
         div({ class: "__body" }, [
@@ -5412,16 +5454,17 @@ function layerHelpContent() {
       A saved layer is stored in the database, and everyone who opens the page
       gets it, hidden until they show it (other than <b>All
       activities</b>). A layer marked with one person ${PERSON_ICON} isn't
-      shared: it's stored in this browser's local storage.
+      shared: it's stored in this browser's local storage, and isn't there
+      in another browser or on another computer.
     </p>
 
     <p>
       ${
         writeAccess.mode === "passphrase"
-          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are stored in local storage."
+          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are stored in local storage: the window a layer is edited in says so, and has a button to unlock. To save one of those for everyone later, unlock, edit it, and check <b>Save for everyone</b>."
           : writeAccess.mode === "open"
             ? "New layers are saved for everyone. Uncheck the <b>Save for everyone</b> box to store one in local storage instead. Changes are saved wherever the layer is."
-            : "This server doesn't accept changes from the web, so saved layers can be hidden and moved for this browser, but not changed or removed, and new layers are stored in local storage."
+            : "This server doesn't accept changes from the web, so saved layers can be hidden and moved for this browser, but not changed or removed, and new layers are stored in local storage, which the window a layer is edited in says."
       }
     </p>
 
