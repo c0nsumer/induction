@@ -619,6 +619,10 @@ struct StyleParams {
     /// with no body.
     #[serde(default)]
     empty: Option<EmptyTile>,
+    /// How many pixels wide lines are drawn: 1 (the default) to
+    /// [`raster::MAX_LINE_WIDTH`].
+    #[serde(default)]
+    line: Option<u8>,
 }
 
 /// An answer for a tile with nothing in it, for clients which don't take a
@@ -632,6 +636,14 @@ enum EmptyTile {
 }
 
 impl StyleParams {
+    fn line(&self) -> Result<u8, &'static str> {
+        match self.line {
+            None => Ok(1),
+            Some(line) if (1..=raster::MAX_LINE_WIDTH).contains(&line) => Ok(line),
+            Some(_) => Err("line must be a whole number from 1 to 4"),
+        }
+    }
+
     fn gradient(&self) -> Result<&LinearGradient, &'static str> {
         match (&self.gradient, self.color.as_deref()) {
             (Some(gradient), None) => Ok(gradient),
@@ -1074,7 +1086,12 @@ async fn render_tile(
             Err(err) => return (StatusCode::BAD_REQUEST, err).into_response(),
         };
 
-        raster::rasterize_tile(tile, tile_size, &filter.into(), &db, &db_config)
+        let line = match style.line() {
+            Ok(value) => value,
+            Err(err) => return (StatusCode::BAD_REQUEST, err).into_response(),
+        };
+
+        raster::rasterize_tile_with(tile, tile_size, &filter.into(), &db, &db_config, line)
             .and_then(|raster| match raster {
                 Some(raster) => Ok(cached_response(StatusCode::OK, &etag)
                     .header(header::CONTENT_TYPE, "image/png")

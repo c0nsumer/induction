@@ -468,6 +468,56 @@ impl TileRaster {
         }
     }
 
+    /// Widen every line to `line` pixels: each pixel takes the highest count
+    /// among those the wider line would cover, so a place two lines cross
+    /// still counts two. A pixel under a mask stays empty, as the rule for
+    /// masks is about what is drawn, and not only where a line runs.
+    ///
+    /// Only this tile's pixels are known here. A line which ends its run at
+    /// the tile's edge is not widened into the next tile, so at a width of 2
+    /// it is one pixel wide for the pixel on the far side of the seam.
+    fn thicken(&mut self, line: u8, mask: &TileActivityMask) {
+        if line < 2 {
+            return;
+        }
+        let width = self.width as i32;
+        // The pixels a line's pixel spreads to: itself, and those after it
+        // for an even width, or to both sides for an odd one.
+        let before = (i32::from(line) - 1) / 2;
+        let after = i32::from(line) / 2;
+        let thin = std::mem::take(&mut self.pixels);
+        let mut wide = thin.clone();
+        for y in 0..width {
+            for x in 0..width {
+                let count = thin[(y * width + x) as usize];
+                if count == 0 {
+                    continue;
+                }
+                for to_y in (y - before).max(0)..=(y + after).min(width - 1) {
+                    for to_x in (x - before).max(0)..=(x + after).min(width - 1) {
+                        let to = &mut wide[(to_y * width + to_x) as usize];
+                        if *to < count {
+                            *to = count;
+                        }
+                    }
+                }
+            }
+        }
+        if !mask.is_empty() {
+            for y in 0..width {
+                for x in 0..width {
+                    let at = (y * width + x) as usize;
+                    // Only what the widening added: the lines themselves
+                    // were cut at the masks as they were drawn.
+                    if thin[at] == 0 && wide[at] > 0 && mask.is_hidden(x, y) {
+                        wide[at] = 0;
+                    }
+                }
+            }
+        }
+        self.pixels = wide;
+    }
+
     pub fn encode_png(&self, gradient: &LinearGradient) -> Vec<u8> {
         encode_indexed_png(&self.pixels, self.width, self.width, gradient)
     }
@@ -872,6 +922,9 @@ fn draw_tile(
     }
 }
 
+/// The widest a line can be asked for, in pixels. See [`rasterize_tile_with`].
+pub const MAX_LINE_WIDTH: u8 = 4;
+
 pub fn rasterize_tile(
     tile: Tile,
     width: u32,
@@ -879,6 +932,25 @@ pub fn rasterize_tile(
     db: &Database,
     config: &Config,
 ) -> Result<Option<TileRaster>> {
+    rasterize_tile_with(tile, width, filter, db, config, 1)
+}
+
+/// As [`rasterize_tile`], with lines `line` pixels wide (1 to
+/// [`MAX_LINE_WIDTH`]). Wider than 1 is for a program which doesn't show a
+/// tile pixel for pixel (eg: JOSM, which scales tiles between zoom levels):
+/// scaled down, a line one pixel wide fades or loses pixels.
+pub fn rasterize_tile_with(
+    tile: Tile,
+    width: u32,
+    filter: &ActivityFilter,
+    db: &Database,
+    config: &Config,
+    line: u8,
+) -> Result<Option<TileRaster>> {
+    if !(1..=MAX_LINE_WIDTH).contains(&line) {
+        anyhow::bail!("line width must be from 1 to {MAX_LINE_WIDTH}, got {line}");
+    }
+
     // A tile is never drawn wider than it's stored (at the deepest stored
     // zoom, that is). Deeper tiles are drawn larger than that, as lines.
     if !width.is_power_of_two() || width > config.tile_extent {
@@ -951,6 +1023,8 @@ pub fn rasterize_tile(
     if raster.is_empty() {
         return Ok(None);
     }
+
+    raster.thicken(line, &mask);
 
     Ok(Some(raster))
 }
@@ -1517,6 +1591,111 @@ mod tests {
         assert_eq!(masked, without(plain.clone(), 512, &own));
         let gone = plain.iter().zip(&masked).filter(|(a, b)| a != b).count();
         assert!((1..=2).contains(&gone), "{gone}");
+    }
+
+    fn draw_wide(tile: Tile, db: &Database, config: &Config, line: u8) -> Vec<u8> {
+        rasterize_tile_with(tile, 512, &ActivityFilter::default(), db, config, line)
+            .unwrap()
+            .unwrap()
+            .pixels
+    }
+
+    #[test]
+    fn test_wider_lines() {
+        // Two lines which cross, well inside the tile.
+        let source = Tile::new(1, 1, 2);
+        let across: &[(u16, u16)] = &[(400, 1000), (1600, 1000)];
+        let down: &[(u16, u16)] = &[(1000, 400), (1000, 1600)];
+        let (db, config) = db_with_lines(source, &[across, down]);
+        let at = |pixels: &[u8], x: usize, y: usize| pixels[y * 512 + x];
+
+        let thin = draw_wide(source, &db, &config, 1);
+        assert_eq!(thin, draw(source, 512, &db, &config).unwrap().pixels);
+        // Stored 1000 is pixel 250 of 512.
+        assert_eq!(
+            [
+                at(&thin, 200, 249),
+                at(&thin, 200, 250),
+                at(&thin, 200, 251)
+            ],
+            [0, 1, 0]
+        );
+        assert_eq!(at(&thin, 250, 250), 2);
+
+        // Two wide: the pixel after it, across and down. Three wide: one to
+        // each side. The count is the line's, not a sum.
+        let two = draw_wide(source, &db, &config, 2);
+        assert_eq!([249, 250, 251, 252].map(|y| at(&two, 200, y)), [0, 1, 1, 0]);
+        let three = draw_wide(source, &db, &config, 3);
+        assert_eq!(
+            [248, 249, 250, 251, 252].map(|y| at(&three, 200, y)),
+            [0, 1, 1, 1, 0]
+        );
+        let four = draw_wide(source, &db, &config, 4);
+        assert_eq!(
+            [248, 249, 250, 251, 252, 253].map(|y| at(&four, 200, y)),
+            [0, 1, 1, 1, 1, 0]
+        );
+        // Where the lines cross, the count of both spreads as far.
+        assert_eq!(
+            [at(&two, 250, 250), at(&two, 251, 251), at(&two, 252, 252)],
+            [2, 2, 0]
+        );
+        // Beside the crossing, each line has its own count again.
+        assert_eq!([at(&two, 252, 251), at(&two, 251, 252)], [1, 1]);
+        // Nothing is lost by widening.
+        for wide in [&two, &three, &four] {
+            assert!(thin.iter().zip(wide.iter()).all(|(a, b)| b >= a));
+        }
+
+        for line in [0, MAX_LINE_WIDTH + 1] {
+            let filter = ActivityFilter::default();
+            assert!(rasterize_tile_with(source, 512, &filter, &db, &config, line).is_err());
+        }
+    }
+
+    #[test]
+    fn test_wider_lines_stay_out_of_masks_and_in_the_tile() {
+        let source = Tile::new(1, 1, 2);
+        // One along the bottom and right edges, one through the middle.
+        let edge: &[(u16, u16)] = &[(100, 2047), (2047, 2047), (2047, 100)];
+        let line: &[(u16, u16)] = &[(100, 1000), (1900, 1100)];
+        let (db, mut config) = db_with_lines(source, &[edge, line]);
+        // At the edge there is nowhere to widen to, and nothing wraps round.
+        let wide = draw_wide(source, &db, &config, MAX_LINE_WIDTH);
+        assert_eq!(wide.len(), 512 * 512);
+        assert!(wide[..512 * 20].iter().all(|&px| px == 0));
+        assert!((0..512).all(|y| wide[y * 512] == 0));
+
+        // A mask a long way across, over the middle of the line: no pixel
+        // under it is drawn, at any width.
+        let [lat, lon] = place_in(source, 1000.0 / 2048.0, 1050.0 / 2048.0);
+        let mask = crate::db::ActivityMask::circle("wide", lat, lon, 300_000.0);
+        config.activity_mask = vec![mask.clone()];
+        let own = source.build_mask(&[mask], 512);
+        for width in 1..=MAX_LINE_WIDTH {
+            let masked = draw_wide(source, &db, &config, width);
+            let hidden = (0..512 * 512)
+                .filter(|i| own.is_hidden((i % 512) as i32, (i / 512) as i32))
+                .collect::<Vec<_>>();
+            assert!(hidden.len() > 100, "{}", hidden.len());
+            assert!(hidden.iter().all(|&i| masked[i] == 0), "width {width}");
+            // Outside it the line is as wide as without the mask.
+            config.activity_mask = vec![];
+            let plain = draw_wide(source, &db, &config, width);
+            config.activity_mask =
+                vec![crate::db::ActivityMask::circle("wide", lat, lon, 300_000.0)];
+            // Never more than that, and less only right at the mask's
+            // edge: a pixel there which the widening would have filled from
+            // a pixel under the mask stays empty.
+            let open = without(plain, 512, &own);
+            assert!(masked.iter().zip(&open).all(|(a, b)| a <= b));
+            let fewer = masked.iter().zip(&open).filter(|(a, b)| a != b).count();
+            assert!(fewer <= 4 * usize::from(width), "width {width}: {fewer}");
+            if width == 1 {
+                assert_eq!(fewer, 0);
+            }
+        }
     }
 
     #[test]
