@@ -8,7 +8,7 @@ Induction is published as a container image, for amd64 and arm64:
 - GitHub: `ghcr.io/c0nsumer/induction`
 
 Both are the same image. The tag `latest` is the newest release. A version
-(eg: `1.0.0`) stays as it is, so use one if you want to choose when to upgrade.
+(eg: `1.1.0`) stays as it is, so use one if you want to choose when to upgrade.
 
 Create a folder for the database, and start the server:
 
@@ -29,7 +29,7 @@ Each image on GitHub has a signed record of the workflow run which built it.
 To check one with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify oci://ghcr.io/c0nsumer/induction:1.0.0 --owner c0nsumer
+gh attestation verify oci://ghcr.io/c0nsumer/induction:1.1.0 --owner c0nsumer
 ```
 
 To build the image yourself, from the `Dockerfile` in this repository:

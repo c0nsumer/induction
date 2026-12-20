@@ -1,6 +1,6 @@
 [package]
 name = "induction"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 # The newest that a dependency asks for
 rust-version = "1.95"
