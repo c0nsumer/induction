@@ -8,6 +8,11 @@
     --text-muted: #464647;
     --accent: #52525b;
     --accent-tint: color-mix(in srgb, var(--accent) 15%, transparent);
+    /* What is filled in: the button which does what a window is for, and
+       the choice in use among several. `--on-action` is what is written
+       on it. */
+    --action: var(--accent);
+    --on-action: var(--panel-bg);
     --row-hover: color-mix(in srgb, var(--panel-bg), var(--border) 35%);
     --error: #c0392b;
     --error-text: color-mix(in srgb, var(--error), black 20%);
@@ -18,15 +23,20 @@
     --font-ui: "Noto Sans Variable", system-ui, sans-serif;
     --font-mono: "Noto Sans Mono", ui-monospace, monospace;
 
+    --text-2xs: 0.6875rem;
     --text-xs: 0.75rem;
     --text-sm: 0.875rem;
     --text-lg: 1.125rem;
     --radius-sm: 0.3rem;
     --radius: 0.5rem;
     --radius-lg: 0.8rem;
+    /* MapLibre's own, for what is drawn as one of the map's buttons */
+    --radius-map: 4px;
 
-    --transition-fast: 150ms;
-    --transition: 180ms;
+    --transition: 150ms;
+
+    /* What a window dims the page with */
+    --scrim: rgb(0 0 0 / 0.4);
 
     /* Height of mobile browser chrome overlapping the full-bleed map */
     --toolbar-inset: 0px;
@@ -49,6 +59,7 @@
         --control-bg: var(--panel-bg);
         --control-ring: rgb(255 255 255 / 0.15);
         --control-icon: #e4e4e7;
+        --scrim: rgb(0 0 0 / 0.6);
     }
 }
 
@@ -67,6 +78,7 @@
     --control-bg: var(--panel-bg);
     --control-ring: rgb(255 255 255 / 0.15);
     --control-icon: #e4e4e7;
+    --scrim: rgb(0 0 0 / 0.6);
 }
 
 @supports (height: 100dvh) {
@@ -151,13 +163,6 @@ body {
 
     .__reload {
         flex-shrink: 0;
-        padding: 0;
-        border: none;
-        background: none;
-        color: inherit;
-        font: inherit;
-        text-decoration: underline;
-        cursor: pointer;
     }
 
     /* The attribution takes two lines here */
@@ -236,6 +241,40 @@ body {
     }
 }
 
+/* A small button with words on it, for something done to what it's beside.
+   As tall as an icon button, and drawn as a window's own buttons are. */
+.small-button {
+    display: inline-block;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    line-height: calc(1.5rem - 2px);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition:
+        border-color var(--transition),
+        color var(--transition);
+
+    &:hover {
+        border-color: var(--accent);
+        color: var(--text-primary);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+    }
+
+    &[hidden] {
+        display: none;
+    }
+}
+
 /* The map's panel */
 
 /* don't allow panning over fixed position elements to mess up screen
@@ -251,7 +290,8 @@ body {
     position: absolute;
     top: 0;
     left: 0;
-    max-width: 90%;
+    /* All but its margins: on a phone it covers the map's own buttons */
+    max-width: calc(100% - 20px);
     max-height: 90%;
     background-color: var(--panel-bg);
     border-radius: var(--radius);
@@ -281,11 +321,11 @@ body {
     -webkit-tap-highlight-color: transparent;
     transition:
         background-color var(--transition),
-        border-radius var(--transition-fast);
+        border-radius var(--transition);
 
     &:has(.panel-toggle[aria-expanded="false"]) {
         background-color: var(--control-bg);
-        border-radius: 4px;
+        border-radius: var(--radius-map);
         box-shadow: 0 0 0 2px var(--control-ring);
 
         .panel-toggle > svg {
@@ -307,10 +347,10 @@ body {
     .panel {
         width: var(--icon-size);
         max-width: 100%;
-        transition: width var(--transition-fast) ease-out;
+        transition: width var(--transition) ease-out;
 
         @media (prefers-reduced-motion: reduce) {
-            --transition-fast: 0s;
+            --transition: 0s;
         }
     }
 
@@ -354,7 +394,7 @@ body {
             z-index: 2;
             width: max-content;
             background: var(--control-bg);
-            border-radius: 4px;
+            border-radius: var(--radius-map);
             box-shadow: 0 0 0 2px var(--control-ring);
             color: var(--text-primary);
         }
@@ -418,14 +458,14 @@ body {
         opacity: 0;
         visibility: hidden;
         transition:
-            opacity var(--transition-fast),
-            visibility 0s var(--transition-fast);
+            opacity var(--transition),
+            visibility 0s var(--transition);
     }
 
     .panel-body {
         display: grid;
         grid-template-rows: 0fr;
-        transition: grid-template-rows var(--transition-fast) ease-out;
+        transition: grid-template-rows var(--transition) ease-out;
 
         > .panel-body-inner {
             /* The containing block for what is positioned inside (eg: a
@@ -455,7 +495,7 @@ body {
         .panel-links {
             opacity: 1;
             visibility: visible;
-            transition: opacity var(--transition-fast);
+            transition: opacity var(--transition);
         }
 
         .panel-body {
@@ -464,7 +504,7 @@ body {
 
         .panel-body-inner {
             overflow: visible;
-            transition: overflow 0s var(--transition-fast) allow-discrete;
+            transition: overflow 0s var(--transition) allow-discrete;
         }
     }
 
@@ -520,6 +560,20 @@ body {
         &:hover,
         &:focus-visible {
             border-color: var(--accent);
+        }
+
+        /* A ring, as a button has: the border alone is what hover does */
+        &:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: -2px;
+        }
+
+        &[aria-invalid="true"]:focus-visible {
+            outline-color: var(--error);
+        }
+
+        &:is([type="checkbox"], [type="radio"]):focus-visible {
+            outline-offset: 2px;
         }
 
         &::placeholder {
@@ -603,19 +657,27 @@ body {
         }
     }
 
+    /* The layers have the width of the panel, under a line with what they
+       are called and what is done to the list. At every width: the other
+       rows have their label beside them where there is room. */
     #layers-row {
-        align-items: start;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
 
         > label {
+            grid-column: 1;
             line-height: 1.5rem;
         }
 
         > .layer-links {
+            grid-column: 2;
             display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            column-gap: 0.75rem;
-            line-height: 1.5rem;
+            gap: 0.375rem;
+        }
+
+        > .layer-list,
+        > .layer-message {
+            grid-column: 1 / -1;
         }
 
         /* What became of a change to the saved layers */
@@ -769,8 +831,8 @@ body {
 
         .__swatch {
             flex: none;
-            width: 1.5rem;
-            height: 0.5rem;
+            width: 2rem;
+            height: 0.625rem;
             border-radius: var(--radius-sm);
         }
 
@@ -779,10 +841,8 @@ body {
             padding: 0 0.25rem;
             border: 1px solid var(--border);
             border-radius: var(--radius-sm);
-            font-size: 0.625rem;
+            font-size: var(--text-2xs);
             line-height: 1.4;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
             /* After the name, so that names line up down the list */
             order: 1;
 
@@ -948,7 +1008,7 @@ body {
             background: var(--color);
             color: var(--ink, #000);
             font-family: var(--font-ui);
-            font-size: 0.6875rem;
+            font-size: var(--text-2xs);
             font-weight: 600;
             font-variant-numeric: tabular-nums;
             line-height: 1;
@@ -988,7 +1048,7 @@ body {
         position: relative;
         height: 1.75rem;
         margin-top: 0.1875rem;
-        font-size: 0.625rem;
+        font-size: var(--text-2xs);
         line-height: 1;
         font-variant-numeric: tabular-nums;
         color: var(--text-muted);
@@ -1168,7 +1228,7 @@ body {
     /* A modal <dialog> is otherwise kept smaller than the viewport */
     max-width: none;
     max-height: none;
-    background-color: rgba(0, 0, 0, 0.6);
+    background-color: var(--scrim);
     z-index: 9999;
     flex-direction: column;
     /* For a window shorter than the panel, where the panel is reached
@@ -1206,10 +1266,6 @@ body {
             font-weight: 600;
             color: var(--text-primary);
             border-bottom: 1px solid var(--border);
-
-            &:has(.help-tab-bar) {
-                padding-bottom: 0;
-            }
         }
 
         & > .__body {
@@ -1258,9 +1314,9 @@ body {
                 border: 1px solid var(--border);
                 cursor: pointer;
                 transition:
-                    background-color var(--transition-fast),
-                    border-color var(--transition-fast),
-                    color var(--transition-fast);
+                    background-color var(--transition),
+                    border-color var(--transition),
+                    color var(--transition);
 
                 &:hover {
                     border-color: var(--accent);
@@ -1275,12 +1331,28 @@ body {
                 /* The one which does what the window is for */
                 &.--primary {
                     margin-left: 0.5rem;
-                    border-color: var(--accent);
-                    color: var(--text-primary);
+                    border-color: var(--action);
+                    background-color: var(--action);
+                    color: var(--on-action);
                     font-weight: 600;
 
                     &:hover {
-                        background-color: var(--accent-tint);
+                        --fill: color-mix(in srgb, var(--action), var(--text-primary) 35%);
+                        border-color: var(--fill);
+                        background-color: var(--fill);
+                        color: var(--on-action);
+                    }
+
+                    &:focus-visible {
+                        outline: 2px solid var(--action);
+                        outline-offset: 2px;
+                    }
+
+                    @media (forced-colors: active) {
+                        forced-color-adjust: none;
+                        border-color: Highlight;
+                        background-color: Highlight;
+                        color: HighlightText;
                     }
                 }
 
@@ -1342,9 +1414,8 @@ body {
 
     .__header {
         padding-bottom: 0.25rem;
-        font-weight: bold;
+        font-weight: 600;
         font-size: var(--text-xs);
-        text-transform: uppercase;
         color: var(--text-muted);
         border-bottom: 1px solid var(--border);
 
@@ -1456,7 +1527,7 @@ body {
             border: solid currentColor;
             border-width: 0 1.5px 1.5px 0;
             transform: rotate(-45deg);
-            transition: transform var(--transition-fast);
+            transition: transform var(--transition);
         }
 
         &:hover {
@@ -1636,10 +1707,15 @@ body {
     font-family: var(--font-mono);
 }
 
-/* Asking before something is removed (see createConfirmModal) */
-/* The Settings window: as wide as the panel */
+/* A window's width is one of three: this, for a form or a page of Help;
+   `--medium`, for a short list; `--narrow`, as wide as the panel, for a few
+   settings or a question. */
 .modal.--narrow .__panel {
     width: 25rem;
+}
+
+.modal.--medium .__panel {
+    width: 32rem;
 }
 
 /* One setting to a row: what it's called, and a pill with the choices, of
@@ -1668,7 +1744,7 @@ body {
         display: inline-flex;
         padding: 2px;
         border: 1px solid var(--border);
-        border-radius: 999px;
+        border-radius: var(--radius);
         background: var(--input-bg);
         color: var(--text-muted);
         font-size: var(--text-xs);
@@ -1687,11 +1763,11 @@ body {
         span {
             display: block;
             padding: 0.25rem 0.625rem;
-            border-radius: 999px;
+            border-radius: calc(var(--radius) - 3px);
             line-height: 1.4;
             transition:
-                background-color var(--transition-fast),
-                color var(--transition-fast);
+                background-color var(--transition),
+                color var(--transition);
         }
 
         /* There for the keyboard, a click, and a screen reader. The words
@@ -1717,8 +1793,8 @@ body {
         input[type="radio"]:checked + span,
         input[type="checkbox"]:checked + span,
         input[type="checkbox"]:not(:checked) + span + span {
-            background-color: var(--accent);
-            color: var(--panel-bg);
+            background-color: var(--action);
+            color: var(--on-action);
 
             @media (forced-colors: active) {
                 forced-color-adjust: none;
@@ -1731,7 +1807,7 @@ body {
         > label:has(input:focus-visible) {
             outline: 2px solid var(--accent);
             outline-offset: 2px;
-            border-radius: 999px;
+            border-radius: var(--radius);
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -1742,9 +1818,10 @@ body {
     }
 }
 
+/* Asking before something is removed (see createConfirmModal) */
 .modal.--confirm {
     > .__panel {
-        width: 26rem;
+        width: 25rem;
     }
 
     .__detail {
@@ -1836,7 +1913,7 @@ body {
         text-align: center;
         text-decoration: none;
         cursor: pointer;
-        transition: border-color var(--transition-fast);
+        transition: border-color var(--transition);
 
         &:hover {
             border-color: var(--accent);
@@ -1947,59 +2024,90 @@ body {
     }
 }
 
-.modal .help-modal-header {
-    display: flex;
-    flex-direction: column;
+/* Help. The list of its pages is down the side where there is room for it,
+   and in rows over the page where there isn't. */
+.modal.--help .__panel {
+    width: 52rem;
+}
+
+.modal .help-layout {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 1fr);
 
     .help-tab-bar {
         display: flex;
-        flex-wrap: wrap;
-        margin-top: 0.5rem;
+        flex-direction: column;
+        gap: 0.125rem;
+        padding: 0.75rem 0.5rem;
+        border-right: 1px solid var(--border);
     }
 
     .help-tab-btn {
         background: none;
         border: none;
-        border-bottom: 2px solid transparent;
+        border-radius: var(--radius-sm);
         color: var(--text-muted);
         cursor: pointer;
         font-family: var(--font-ui);
         font-size: var(--text-sm);
-        padding: 0.25rem 0.75rem 0.5rem;
-
-        /* On a phone, closer together, so that they take fewer rows */
-        @media (max-width: 30rem) {
-            padding: 0.25rem 0.5rem 0.375rem;
-        }
-        margin-bottom: -1px;
+        padding: 0.375rem 0.5rem;
+        text-align: left;
         transition:
-            color var(--transition-fast),
-            border-color var(--transition-fast);
+            color var(--transition),
+            background-color var(--transition);
 
         &:hover {
             color: var(--text-primary);
+            background-color: var(--row-hover);
         }
 
         &.--active {
             color: var(--text-primary);
-            border-bottom-color: var(--accent);
+            background-color: var(--accent-tint);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: -2px;
         }
     }
-}
 
-.modal .help-panels {
-    display: grid;
+    .help-panels {
+        display: grid;
+    }
 
+    /* Every page is in the one place, so the window is as tall as the
+       longest of them needs, whichever is shown */
     .help-tab-panel {
         grid-area: 1 / 1;
         visibility: hidden;
         overflow-y: auto;
-        /* Less on a short window, for the header's rows of tabs */
-        max-height: min(50vh, max(8rem, calc(100dvh - 18rem)));
+        max-height: min(34rem, max(8rem, calc(100dvh - 12rem)));
         padding: 1rem;
 
         &.--active {
             visibility: visible;
+        }
+    }
+
+    @media (width < 45rem) {
+        grid-template-columns: minmax(0, 1fr);
+
+        .help-tab-bar {
+            flex-direction: row;
+            flex-wrap: wrap;
+            padding: 0.5rem;
+            border-right: none;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .help-tab-btn {
+            padding: 0.25rem 0.5rem;
+        }
+
+        /* Less, for the rows of pages over it */
+        .help-tab-panel {
+            max-height: max(8rem, calc(100dvh - 17rem));
         }
     }
 }
@@ -2017,6 +2125,12 @@ body {
         &:hover {
             opacity: 0.85;
         }
+    }
+
+    /* What something on the page is called. `code` is for what is typed. */
+    b {
+        font-weight: 600;
+        color: var(--text-primary);
     }
 
     .__swatch {
@@ -2043,10 +2157,8 @@ body {
     }
 
     .__heading {
-        font-size: var(--text-xs);
-        font-weight: 700;
-        text-transform: uppercase;
-        color: var(--text-muted);
+        font-weight: 600;
+        color: var(--text-primary);
         margin: 1.25rem 0 0.5rem;
 
         &:first-child {
@@ -2147,7 +2259,7 @@ body {
         margin: 0.5rem 0;
         transition:
             background-color 300ms,
-            border-color var(--transition-fast);
+            border-color var(--transition);
 
         &:hover {
             border-color: var(--accent);
@@ -2412,7 +2524,7 @@ body {
     width: 14rem;
     max-width: calc(100vw - 20px);
     padding: 0.25rem 0;
-    border-radius: 4px;
+    border-radius: var(--radius-map);
     background: var(--control-bg);
     box-shadow: 0 0 0 2px var(--control-ring);
     color: var(--text-muted);
@@ -2446,15 +2558,19 @@ body {
         }
     }
 
+    /* A small button (see `.small-button`), over the rule above for the
+       buttons in here */
     .__dismiss {
         justify-self: start;
-        padding: 0;
-        color: var(--accent);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
+        margin-top: 0.25rem;
+        padding: 0 0.5rem;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        font-size: var(--text-xs);
 
         &:hover {
-            opacity: 0.85;
+            border-color: var(--accent);
+            color: var(--text-primary);
         }
     }
 }
@@ -2470,11 +2586,14 @@ body {
     gap: 0.75rem;
     width: max-content;
     max-width: calc(100% - 2rem);
-    padding: 0.5rem 0.5rem 0.5rem 1rem;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.8);
-    color: #fff;
+    padding: 0.375rem 0.375rem 0.375rem 0.75rem;
+    /* Drawn as the notice about the server is (`#server-status`) */
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--panel-bg);
+    color: var(--text-primary);
     font-size: var(--text-sm);
+    line-height: 1.4;
     pointer-events: auto;
 
     &[hidden] {
@@ -2484,8 +2603,7 @@ body {
     @media (max-width: 640px) {
         flex-wrap: wrap;
         justify-content: center;
-        padding: 0.75rem;
-        border-radius: 1.25rem;
+        padding: 0.5rem;
         text-align: center;
 
         > span {
@@ -2495,17 +2613,20 @@ body {
 
     button {
         flex: none;
-        padding: 0.35rem 0.75rem;
-        border: 0;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.2);
-        color: inherit;
+        padding: 0.125rem 0.5rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: none;
+        color: var(--text-muted);
         font: inherit;
         cursor: pointer;
-        transition: background-color var(--transition);
+        transition:
+            border-color var(--transition),
+            color var(--transition);
 
         &:hover {
-            background: rgba(255, 255, 255, 0.35);
+            border-color: var(--accent);
+            color: var(--text-primary);
         }
     }
 }
@@ -2643,8 +2764,8 @@ body {
         }
 
         &.--selected {
-            background: var(--text-primary);
-            color: var(--panel-bg);
+            background: var(--action);
+            color: var(--on-action);
             font-weight: 600;
         }
 
@@ -2666,15 +2787,17 @@ body {
         justify-content: flex-end;
     }
 
-    .__clear {
-        padding: 0;
-        color: var(--accent);
+    /* A small button (see `.small-button`), over the rule above for the
+       buttons in here */
+    > .__popup .__clear {
+        padding: 0 0.5rem;
+        border: 1px solid var(--border);
+        color: var(--text-muted);
         font-size: var(--text-xs);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
 
         &:hover {
-            opacity: 0.85;
+            border-color: var(--accent);
+            color: var(--text-primary);
         }
     }
 }

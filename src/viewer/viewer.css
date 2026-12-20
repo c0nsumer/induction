@@ -28,7 +28,7 @@
     --radius-sm: 0.3rem;
     --radius: 0.5rem;
 
-    --transition: 180ms;
+    --transition: 150ms;
 
     /* Height of mobile browser chrome overlapping the full-bleed map */
     --toolbar-inset: 0px;
@@ -214,8 +214,6 @@ body {
         color: var(--text-muted);
         font-size: var(--text-xs);
         font-weight: 600;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
     }
 
     label {

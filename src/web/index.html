@@ -36,7 +36,7 @@
     <div id="map"></div>
     <div id="server-status" role="status" hidden>
         <span class="__text"></span>
-        <button type="button" class="__reload" hidden>Reload</button>
+        <button type="button" class="__reload small-button" hidden>Reload</button>
     </div>
     <div id="map-overlay">
         <div class="panel">
@@ -52,7 +52,9 @@
                     <button type="button" class="icon-button" id="settings-button" title="Settings" aria-label="Settings">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
                     </button>
-                    <span id="help-modal-link" class="modal-link" role="button" tabindex="0">Help</span>
+                    <button type="button" class="icon-button" id="help-modal-link" title="Help" aria-label="Help">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
+                    </button>
                 </span>
             </div>
 
@@ -62,12 +64,12 @@
                         <fieldset>
                             <div class="form-row" id="layers-row">
                                 <label id="layers-label">Layers</label>
-                                <div class="layer-list" id="layer-list" role="group" aria-labelledby="layers-label"></div>
                                 <div class="layer-links">
-                                    <span class="modal-link" id="add-layer" role="button" tabindex="0">Add layer</span>
-                                    <span class="modal-link" id="zoom-extents" role="button" tabindex="0"
+                                    <span class="small-button" id="zoom-extents" role="button" tabindex="0"
                                         title="Move the map to show everything in the layers that are not hidden">Zoom to visible layers</span>
+                                    <span class="small-button" id="add-layer" role="button" tabindex="0">Add layer</span>
                                 </div>
+                                <div class="layer-list" id="layer-list" role="group" aria-labelledby="layers-label"></div>
                                 <div class="layer-message" id="layer-message" role="status"></div>
                                 <div class="visually-hidden" id="layer-status" role="status"></div>
                             </div>
@@ -91,13 +93,13 @@
 
                             <div class="custom-dates" id="custom-dates" hidden>
                                 <div class="form-row">
-                                    <label for="after">Start Date</label>
+                                    <label for="after">Start date</label>
                                     <input type="date" name="after" id="after" max="9999-12-31"
                                         title="Show activities from this day on, in every layer" />
                                 </div>
 
                                 <div class="form-row">
-                                    <label for="before">End Date</label>
+                                    <label for="before">End date</label>
                                     <input type="date" name="before" id="before" max="9999-12-31"
                                         title="Show activities from before this day, in every layer" />
                                 </div>
@@ -155,14 +157,14 @@
             </div>
             <label class="option"
                 title="The + and - buttons on the map. The mouse wheel, a pinch, and the keyboard zoom without them">
-                <span>Zoom Buttons</span>
+                <span>Zoom buttons</span>
                 <span class="pill">
                     <input type="checkbox" role="switch" name="zoom">
                     <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>
                 </span>
             </label>
             <label class="option">
-                <span>Tilt and Rotate</span>
+                <span>Tilt and rotate</span>
                 <span class="pill">
                     <input type="checkbox" role="switch" name="rotate">
                     <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>
@@ -170,7 +172,7 @@
             </label>
             <div class="option" role="radiogroup" aria-labelledby="start-label"
                 title="Where the map is when this page is opened">
-                <span id="start-label">Starting View</span>
+                <span id="start-label">Starting view</span>
                 <span class="pill">
                     <label><input type="radio" name="start" value="last"><span>Last view</span></label>
                     <label><input type="radio" name="start" value="all"><span>All activities</span></label>
@@ -186,7 +188,7 @@
             </div>
             <label class="option"
                 title="Give each layer a button for adding it to JOSM, opening it in iD, or copying its tile URL">
-                <span>Editor Links</span>
+                <span>Editor links</span>
                 <span class="pill">
                     <input type="checkbox" role="switch" name="editors">
                     <span aria-hidden="true">On</span><span aria-hidden="true">Off</span>

@@ -660,7 +660,7 @@ class GpxOverlay {
         box.append(line);
       }
       box.append(
-        this._button("__dismiss", "Dismiss", () => this.dismissMessages()),
+        this._button("__dismiss small-button", "Dismiss", () => this.dismissMessages()),
       );
       children.push(box);
     }

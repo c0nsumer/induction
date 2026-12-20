@@ -19,8 +19,8 @@ API. See [Docker](docker.md) to run the server in a container.
   move it, or use the up and down arrow keys on the handle. Click a layer's
   name, color bar, or eye icon to hide or show it.
 
-  <img src="images/add-layer.png" alt="The Add Layer window, with premade filters by activity type" width="500">
-- Edit Layer: the pencil button on a layer opens a window with its name,
+  <img src="images/add-layer.png" alt="The Add layer window, with premade filters by activity type" width="500">
+- Edit layer: the pencil button on a layer opens a window with its name,
   gradient, and filter. The filter can be typed, or built from rows of property,
   comparison, and value, with a unit for distances, elevations, speeds, and
   times. "Filterable properties" lists the properties in the database and what
@@ -30,14 +30,14 @@ API. See [Docker](docker.md) to run the server in a container.
   Cancel leaves the layer as it was. "Remove layer" is in this window too, and
   asks before it removes anything.
 
-  <img src="images/edit-layer.png" alt="The Edit Layer window: a name, a gradient, and a filter built from two conditions" width="500">
+  <img src="images/edit-layer.png" alt="The Edit layer window: a name, a gradient, and a filter built from two conditions" width="500">
 - Saved layers: a saved layer is kept in the database, and everyone who opens
   the page gets it. It starts hidden in a browser which hasn't had it before,
   other than "All activities". Whether a layer is hidden is each browser's own,
   and is never saved. A layer marked with one person (an icon) isn't
   shared: it is kept in that browser. It isn't shown to anyone else, or on your
   other devices. With write access, new layers are saved, changes to saved
-  layers are saved as they're made, and the Edit Layer window has a "Save for
+  layers are saved as they're made, and the Edit layer window has a "Save for
   everyone" box. Without it, saved layers can be
   hidden and moved for that browser, but not changed or removed, and new layers
   aren't shared.
@@ -105,10 +105,10 @@ The gear button at the top of the panel opens the Settings window. Each change
 takes effect as it's made:
 
 - Theme: Auto, Light, or Dark (the default basemap and gradient follow it).
-- Zoom Buttons: On or Off (Off takes the + and - buttons off the map. The mouse
+- Zoom buttons: On or Off (Off takes the + and - buttons off the map. The mouse
   wheel, a pinch, and the keyboard still zoom).
-- Tilt and Rotate: On or Off (Off keeps the map flat and north up).
-- Starting View: Last view or All activities. Sets where the map opens: Last
+- Tilt and rotate: On or Off (Off keeps the map flat and north up).
+- Starting view: Last view or All activities. Sets where the map opens: Last
   view returns to where it was left, and All activities fits every activity.
 - Units: Metric or Imperial. Sets what distance and elevation gain are shown in
   when the map is clicked (with `--inspect`). It also sets the unit which a
@@ -117,12 +117,12 @@ takes effect as it's made:
   meters or feet. It starts as Imperial if the browser's language is US
   English. A typed filter can name a unit (eg: `mi`, `ft`, `mph`). A number
   without one is in the stored unit (`km`, `m`, `kmh`, or `s`).
-- Editor Links: On or Off (On gives each layer a button for using it in the
+- Editor links: On or Off (On gives each layer a button for using it in the
   JOSM or iD OpenStreetMap editors, or for copying its tile URL).
 
 <img src="images/settings.png" alt="The Settings window" width="413">
 
-With Editor Links on, the other program gets the layer's filter and gradient,
+With Editor links on, the other program gets the layer's filter and gradient,
 and the view's dates. JOSM has to be running on the same computer with remote
 control enabled. iD records the tile URL in each changeset, which is public.
 That URL holds this server's address, and the layer's filter and dates. Because

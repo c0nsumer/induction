@@ -621,6 +621,7 @@ function createUnlockModal(onUnlocked = null) {
   body.id = "unlock-form";
 
   const modal = createModal("Unlock", body, [], { primary: unlockButton, closeLabel: "Cancel" });
+  modal.classList.add("--narrow");
   field.focus();
   return modal;
 }
@@ -691,7 +692,7 @@ async function putSavedLayers(layers, version) {
 }
 
 function createUploadModal(onAdded) {
-  const { div, form, input, label, p, code } = createElement;
+  const { div, form, input, label, p, code, br } = createElement;
 
   const resultContainer = div({ class: "__results" });
   const progressBar = div({ class: "__progress" });
@@ -756,7 +757,9 @@ function createUploadModal(onAdded) {
         code({}, ".tcx"),
         ", and ",
         code({}, ".fit"),
-        " files here (or any of them as ",
+        " files here, or click to choose them",
+        br({}),
+        "(any of them can be a ",
         code({}, ".gz"),
         ")",
       ]),
@@ -769,9 +772,9 @@ function createUploadModal(onAdded) {
   );
 
   createModal(
-    "Add Files",
+    "Add files",
     div({ class: "drop-area" }, [uploadForm, resultContainer]),
-  );
+  ).classList.add("--medium");
 }
 
 class FileUploader {
@@ -1005,7 +1008,7 @@ function createGpxEditor(file, { onSave, onZoom, onRemove }) {
   saveButton.setAttribute("form", "gpx-form");
   changed();
 
-  const modal = createModal("Edit Layer", body, [removeButton], {
+  const modal = createModal("Edit layer", body, [removeButton], {
     primary: saveButton,
     closeLabel: "Cancel",
     keepOnBackdrop: () => dirty(),
@@ -1098,7 +1101,7 @@ function createBasemapEditor(basemap, { validate, onSave, onRemove = null }) {
   saveButton.setAttribute("form", "basemap-form");
   changed();
 
-  const modal = createModal(basemap ? "Edit Basemap" : "Add Basemap", body, removeButton ? [removeButton] : [], {
+  const modal = createModal(basemap ? "Edit basemap" : "Add basemap", body, removeButton ? [removeButton] : [], {
     primary: saveButton,
     closeLabel: "Cancel",
     keepOnBackdrop: () => dirty(),
@@ -2033,7 +2036,7 @@ class ActivityInspector {
 
     return features.map((feature) => {
       const { title, start_time, activity_type: type } = feature.properties;
-      const name = title || "Untitled Activity";
+      const name = title || "Untitled activity";
       const stats = activityStats(feature.properties);
       const choose = () => {
         if (this.selected === feature.id) {
@@ -2222,7 +2225,7 @@ function createPropertyModal(props) {
   });
 
   createModal(
-    "Filterable Properties",
+    "Filterable properties",
     div({ class: "property-table --values" }, [
       div({ class: "__header __row" }, [
         div({}, "Property"),
@@ -2246,7 +2249,7 @@ function unsafeHTML(strings, ...values) {
 }
 
 function createHelpModal() {
-  const { div, span, button } = createElement;
+  const { div, button } = createElement;
 
   const tabs = [
     { label: "Filters", content: filterHelpContent() },
@@ -2284,12 +2287,12 @@ function createHelpModal() {
   panels[0].classList.add("--active");
 
   createModal(
-    div({ class: "help-modal-header" }, [
-      span({ class: "__title" }, "Help"),
+    "Help",
+    div({ class: "help-layout" }, [
       div({ class: "help-tab-bar" }, tabBtns),
+      div({ class: "help-panels" }, panels),
     ]),
-    div({ class: "help-panels" }, panels),
-  );
+  ).classList.add("--help");
 }
 
 function filterHelpContent() {
@@ -2313,15 +2316,15 @@ function filterHelpContent() {
     <p>
       Filters are associated with individual layers. They can be typed in the
       box, or put together using the filter builder from a list of one or more
-      conditions. <code>Filterable properties</code> lists the properties
+      conditions. <b>Filterable properties</b> lists the properties
       there are and the values they hold. The count of activities follows the
-      filter as it's edited, and the map changes when <code>Save</code> is
+      filter as it's edited, and the map changes when <b>Save</b> is
       pressed. The filter builder can't show a filter that uses parentheses
       or negation (<code>!</code>), or that mixes <code>&amp;&amp;</code> and
       <code>||</code>; edit those directly.
     </p>
 
-    <div class="__heading">Filter Syntax</div>
+    <div class="__heading">Filter syntax</div>
     <ul>
       <li>
         <code>=</code>
@@ -2338,7 +2341,7 @@ function filterHelpContent() {
       <li><code>!(condition)</code>: anything the condition doesn't match</li>
     </ul>
 
-    <div class="__heading">Computed Properties</div>
+    <div class="__heading">Computed properties</div>
     <ul class="__properties">
       <li><code>average_speed</code>: average moving speed (<code>kmh</code> or <code>mph</code>)</li>
       <li><code>elapsed_time</code>: total activity time including pauses (<code>s</code>, <code>min</code>, or <code>h</code>)</li>
@@ -2354,7 +2357,7 @@ function filterHelpContent() {
       A number without a unit is in the first one listed.
     </p>
 
-    <div class="__heading">Activity Type</div>
+    <div class="__heading">Activity type</div>
     <ul class="__properties">
       <li><code>activity_type</code>: the kind of activity, under one name whatever the source calls it (eg: <code>cycling</code>)</li>
       <li><code>source_activity_type</code>: the source's own name, if <code>activity_type</code> replaced it</li>
@@ -2461,15 +2464,15 @@ function basemapHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
       In addition to the minimal built-in basemaps, custom raster tile layers
-      can be used as the background layer. Pick <code>Add a raster
-      basemap...</code> in the list of basemaps, give it a name, and paste in
+      can be used as the background layer. Pick <b>Add a raster
+      basemap...</b> in the list of basemaps, give it a name, and paste in
       the tile URL, which will look something like
       <code>https://example.com/{z}/{x}/{y}.png</code>.
     </p>
 
     <p>
       Your basemap settings are in local storage and listed under
-      <code>Your own</code>, below the built-in basemaps. With a custom
+      <b>Your own</b>, below the built-in basemaps. With a custom
       basemap chosen, the pencil button beside the list edits its name or URL,
       or removes it.
     </p>
@@ -2644,11 +2647,11 @@ function inspectHelpContent() {
 function exportHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
-      <code>Export heatmap image</code>, under the share button
+      <b>Export heatmap image</b>, under the share button
       ${SHARE_ICON} at the top of the panel, makes a PNG image of the
       heatmap. Drag a box over the part of the map to have in the image, or
-      click <code>Use visible area</code> for everything on the screen.
-      <code>Cancel</code> or the Escape key stops without making one.
+      click <b>Use visible area</b> for everything on the screen.
+      <b>Cancel</b> or the Escape key stops without making one.
     </p>
 
     <p>
@@ -2663,7 +2666,7 @@ function exportHelpContent() {
 function uploadHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
-      <code>Add activity files</code>, the button with a page and an arrow,
+      <b>Add activity files</b>, the button with a page and an arrow,
       adds activities to the heatmap. Drop GPX, TCX, or FIT files in its
       window, or click there to choose them. They can also be compressed (eg:
       <code>.fit.gz</code>). Each file can be up to 15 MiB, and uses the same
@@ -2683,7 +2686,7 @@ function editorHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
       A layer can be used as a background in other tools, such as the
-      OpenStreetMap editors JOSM and iD. If <code>Editor Links</code> is turned on
+      OpenStreetMap editors JOSM and iD. If <b>Editor links</b> is turned on
       in the settings, each layer has a button to open it in JOSM (via remote
       control) or iD, or to copy its XYZ tile URL. Tiles are 256 pixels wide;
       add <code>@2x</code> after <code>{y}</code> for 512 pixel tiles on a
@@ -4186,7 +4189,7 @@ function createDatePicker(input, { empty = "max" } = {}) {
         button(
           {
             type: "button",
-            class: "__clear",
+            class: "__clear small-button",
             click: () => {
               setValue("");
               close({ focus: true });
@@ -5003,7 +5006,7 @@ function createLayerEditor(
 
   const addLink = span(
     {
-      class: "modal-link",
+      class: "small-button",
       role: "button",
       tabindex: 0,
       click: () => {
@@ -5032,7 +5035,7 @@ function createLayerEditor(
 
   const propertiesLink = span(
     {
-      class: "modal-link",
+      class: "small-button",
       role: "button",
       tabindex: 0,
       click: () => createPropertyModal(properties),
@@ -5104,7 +5107,7 @@ function createLayerEditor(
   if (!fixed) updateCount();
   changed();
   const modal = createModal(
-    fixed ? layer.name : isNew ? "Add Layer" : "Edit Layer",
+    fixed ? layer.name : isNew ? "Add layer" : "Edit layer",
     body,
     removeButton ? [removeButton] : [],
     // A click beside the window doesn't throw edits away. Cancel and
@@ -5268,7 +5271,7 @@ async function createAddLayerModal({ onFilter, onGpx, full = false }) {
   }
 
   const modal = createModal(
-    "Add Layer",
+    "Add layer",
     div({ class: "property-table --pick" }, [
       div({ class: "__section" }, [
         div({ class: "__header __row" }, "Start from"),
@@ -5287,6 +5290,7 @@ async function createAddLayerModal({ onFilter, onGpx, full = false }) {
         : [],
     ]),
   );
+  modal.classList.add("--medium");
 }
 
 // The window which hands one layer to another program: JOSM, iD, or
@@ -5382,19 +5386,19 @@ function layerHelpContent() {
     <p>
       A layer is one heatmap, with its own filter and gradient. Several
       layers can be shown at once, for example cycling in one gradient and
-      walking in another. <code>All activities</code> is a layer with no
+      walking in another. <b>All activities</b> is a layer with no
       filter, always in the list.
     </p>
 
     <p>
-      <code>Add layer</code> creates a new layer, either from an
-      <code>Empty filter</code> or from one of the premade filters. Its gradient, filter, and name can be edited before it's saved,
+      <b>Add layer</b> creates a new layer, either from an
+      <b>Empty filter</b> or from one of the premade filters. Its gradient, filter, and name can be edited before it's saved,
       or at any time after. There can be up to ${MAX_LAYERS} heatmap layers
-      besides <code>All activities</code>.
+      besides <b>All activities</b>.
     </p>
 
     <p>
-      <code>GPX file...</code> layers can also be added to view a GPX file
+      <b>GPX file...</b> layers can also be added to view a GPX file
       along with the heatmap. They're only shown in this browser, and are gone
       when the page is reloaded.
     </p>
@@ -5406,17 +5410,17 @@ function layerHelpContent() {
 
     <p>
       A saved layer is kept in the database, and everyone who opens the page
-      gets it, hidden until they show it (other than <code>All
-      activities</code>). A layer marked with one person ${PERSON_ICON} isn't
+      gets it, hidden until they show it (other than <b>All
+      activities</b>). A layer marked with one person ${PERSON_ICON} isn't
       shared: it's kept in this browser's local storage.
     </p>
 
     <p>
       ${
         writeAccess.mode === "passphrase"
-          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <code>Save for everyone</code> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are kept in local storage."
+          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are kept in local storage."
           : writeAccess.mode === "open"
-            ? "New layers are saved for everyone. Uncheck the <code>Save for everyone</code> box to keep one in local storage instead. Changes are saved wherever the layer is."
+            ? "New layers are saved for everyone. Uncheck the <b>Save for everyone</b> box to keep one in local storage instead. Changes are saved wherever the layer is."
             : "This server doesn't accept changes from the web, so saved layers can be hidden and moved for this browser, but not changed or removed, and new layers are stored in local storage."
       }
     </p>
@@ -5428,24 +5432,24 @@ function layerHelpContent() {
     </p>
 
     <p>
-      <code>Dates</code> changes the range for all heatmap layers. The end
+      <b>Dates</b> changes the range for all heatmap layers. The end
       date itself isn't included.
     </p>
 
     <p>
-      <code>Zoom to visible layers</code> moves the map to fit all the layers
+      <b>Zoom to visible layers</b> moves the map to fit all the layers
       currently shown.
     </p>
 
     <p>
-      <code>Copy link</code>,
+      <b>Copy link</b>,
       ${globalThis.RENDER_ENABLED ? `under the share button ${SHARE_ICON}` : `the button ${SHARE_ICON}`}
       at the top of the panel, copies a link which opens the map at the
       current location. It doesn't carry the layers.
     </p>
 
     <p>
-      <code>Starting View</code>, in the settings, chooses whether the page
+      <b>Starting view</b>, in the settings, chooses whether the page
       opens where the map was left or on all of the activities.
     </p>
 
