@@ -2212,70 +2212,6 @@ class ActivityInspector {
   }
 }
 
-class UploadButton {
-  constructor(onAdded) {
-    this.onAdded = onAdded;
-  }
-
-  onAdd(_map) {
-    const { div, button } = createElement;
-
-    // Too lazy to make a createElementNS implementation
-    const btn = button({
-      title: "Add activity files",
-    });
-    btn.innerHTML = `
-        <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M62.75 18H49.5H31C26.5817 18 23 21.5817 23 26V74C23 78.4183 26.5817 82 31 82H68C72.4183 82 76 78.4183 76 74V50C76 50 76 50 76 50C76 50 76 40.2484 76 34" stroke="currentColor" stroke-width="8"/>
-            <path d="M62.5 18L76 34" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
-            <path d="M62 18V27.5V28C62 31.3137 64.6863 34 68 34V34H72.0625H76" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>
-            <path d="M48 62C48 63.1046 48.8954 64 50 64C51.1046 64 52 63.1046 52 62H48ZM51.4142 36.5858C50.6332 35.8047 49.3668 35.8047 48.5858 36.5858L35.8579 49.3137C35.0768 50.0948 35.0768 51.3611 35.8579 52.1421C36.6389 52.9232 37.9052 52.9232 38.6863 52.1421L50 40.8284L61.3137 52.1421C62.0948 52.9232 63.3611 52.9232 64.1421 52.1421C64.9232 51.3611 64.9232 50.0948 64.1421 49.3137L51.4142 36.5858ZM52 62L52 38H48L48 62H52Z" fill="currentColor"/>
-        </svg>
-    `;
-
-    return div(
-      {
-        class: "maplibregl-ctrl maplibregl-ctrl-group",
-        contextmenu: (ev) => ev.preventDefault(),
-        click: () => withWriteAccess(() => createUploadModal(this.onAdded)),
-      },
-      btn,
-    );
-  }
-}
-
-// The map's button for fetching new activities from the services the server
-// has keys for
-class FetchButton {
-  constructor(sources, onAdded) {
-    this.sources = sources;
-    this.onAdded = onAdded;
-  }
-
-  onAdd(_map) {
-    const { div, button } = createElement;
-    const btn = button({ title: "Fetch new activities" });
-    // A tray with an arrow into it, drawn as the upload button's page is
-    btn.innerHTML = `
-        <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M50 20V60M34 46L50 62L66 46"/>
-            <path d="M24 64V74C24 78.4183 27.5817 82 32 82H68C72.4183 82 76 78.4183 76 74V64"/>
-        </svg>
-    `;
-
-    return div(
-      {
-        class: "maplibregl-ctrl maplibregl-ctrl-group",
-        contextmenu: (ev) => ev.preventDefault(),
-        click: () => withWriteAccess(() => createFetchModal(this.sources, this.onAdded)),
-      },
-      btn,
-    );
-  }
-
-  onRemove() {}
-}
-
 // What the GPX overlay has to say (eg: about files it couldn't show), as a
 // map control
 class GpxList {
@@ -2827,8 +2763,8 @@ function exportHelpContent() {
 function uploadHelpContent() {
   return unsafeHTML`<div class="help-content">
     <p>
-      <b>Add activity files</b>, the button with a page and an arrow,
-      adds activities to the heatmap. Drop GPX, TCX, or FIT files in its
+      <b>Add activity files</b>, the button with a page and an arrow at
+      the top of the panel, adds activities to the heatmap. Drop GPX, TCX, or FIT files in its
       window, or click there to choose them. They can also be compressed (eg:
       <code>.fit.gz</code>). Each file can be up to 15 MiB, and uses the same
       activity formats and trim/deduplication settings as
@@ -2858,7 +2794,7 @@ function fetchHelpContent() {
   return div({ class: "help-content" }, [
     p({}, [
       b({}, "Fetch new activities"),
-      ", the button with an arrow into a tray, asks the services this server has keys for (",
+      ", the button with a cloud and an arrow at the top of the panel, asks the services this server has keys for (",
       names.join(", "),
       ") for activities from the last 30 days which aren't in the heatmap yet. It asks one service after another, and says what each one gave: how many new activities, and how many couldn't be fetched. Those are tried again by the next fetch.",
     ]),

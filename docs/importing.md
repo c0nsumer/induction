@@ -497,7 +497,8 @@ rate, power, and cadence figures come from Ride with GPS.
 ## Fetching from the page
 
 With `serve --fetch`, write access, and the keys of at least one service in the
-server's environment, the page has a "Fetch new activities" button on the map.
+server's environment, the page has a "Fetch new activities" button at the top
+of the panel.
 It asks each service which has keys for the last 30 days, one service after
 another, and says what each one gave. The page is told which services have
 keys, and never a key.

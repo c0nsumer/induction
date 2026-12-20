@@ -49,6 +49,12 @@
                 </button>
                 <span class="panel-links">
                     <button type="button" class="icon-button" id="unlock-button" hidden></button>
+                    <button type="button" class="icon-button" id="upload-button" title="Add activity files" aria-label="Add activity files" hidden>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5z" /><path d="M14.5 3v4.5H19" /><path d="M12 17v-6" /><path d="M9.5 13.5L12 11l2.5 2.5" /></svg>
+                    </button>
+                    <button type="button" class="icon-button" id="fetch-button" title="Fetch new activities" aria-label="Fetch new activities" hidden>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17.5a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 18 17" /><path d="M12 12v8.5" /><path d="M9 17.5l3 3 3-3" /></svg>
+                    </button>
                     <button type="button" class="icon-button" id="settings-button" title="Settings" aria-label="Settings">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></svg>
                     </button>
@@ -239,6 +245,8 @@
             addLayer: document.getElementById("add-layer"),
             zoomExtents: document.getElementById("zoom-extents"),
             unlockButton: document.getElementById("unlock-button"),
+            uploadButton: document.getElementById("upload-button"),
+            fetchButton: document.getElementById("fetch-button"),
             layerMessage: document.getElementById("layer-message"),
             help: document.getElementById("help-modal-link"),
             panelToggle: document.getElementById("panel-toggle"),
@@ -2157,27 +2165,24 @@
                 }),
         });
 
+        // Adding activities is done from the top of the panel, with the
+        // rest of what is done to the heatmap, and not from among the
+        // map's own buttons for moving it about.
+        const activitiesCame = () => {
+            activitiesAdded();
+            // Drawn already: not a change to draw again for
+            server?.expectChange();
+        };
         // Uploads are writes: not offered where the server takes none
-        globalThis.UPLOADS_ENABLED &&
-            writeAccess.mode !== "off" &&
-            map.addControl(
-                new UploadButton(() => {
-                    activitiesAdded();
-                    // Drawn already: not a change to draw again for
-                    server?.expectChange();
-                }),
-                "top-right",
-            );
+        nodes.uploadButton.hidden = !(globalThis.UPLOADS_ENABLED && writeAccess.mode !== "off");
+        nodes.uploadButton.addEventListener("click", () =>
+            withWriteAccess(() => createUploadModal(activitiesCame)),
+        );
         // So is a fetch from the services the server has keys for
-        fetchSources().length > 0 &&
-            writeAccess.mode !== "off" &&
-            map.addControl(
-                new FetchButton(fetchSources(), () => {
-                    activitiesAdded();
-                    server?.expectChange();
-                }),
-                "top-right",
-            );
+        nodes.fetchButton.hidden = !(fetchSources().length > 0 && writeAccess.mode !== "off");
+        nodes.fetchButton.addEventListener("click", () =>
+            withWriteAccess(() => createFetchModal(fetchSources(), activitiesCame)),
+        );
         try {
             // What an older version of the page kept the upload token in
             window.localStorage.removeItem("api-token");
