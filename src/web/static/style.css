@@ -661,17 +661,23 @@ body {
        are called and what is done to the list. At every width: the other
        rows have their label beside them where there is room. */
     #layers-row {
-        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: center;
+        column-gap: 0.375rem;
 
         > label {
             grid-column: 1;
             line-height: 1.5rem;
         }
 
+        /* At the far end. Where the panel is too narrow for both beside
+           the label (eg: "Add local layer" on a phone), one goes under the
+           other. */
         > .layer-links {
             grid-column: 2;
             display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
             gap: 0.375rem;
         }
 
@@ -687,11 +693,6 @@ body {
 
             &:empty {
                 display: none;
-            }
-
-            /* Something to know, which isn't a problem */
-            &.--note {
-                color: var(--text-muted);
             }
         }
     }
@@ -1464,13 +1465,6 @@ body {
 }
 
 .modal .property-table.--pick {
-    /* Where a new layer is kept, above everything it can be started from */
-    > .__where {
-        margin-bottom: 0.75rem;
-        font-size: var(--text-xs);
-        color: var(--text-muted);
-    }
-
     .__row {
         grid-template-columns: minmax(0, 1fr) auto;
     }
@@ -1887,6 +1881,16 @@ body {
 
     .__label {
         color: var(--text-muted);
+    }
+
+    .form-row.--sharing:has(.__sharing) {
+        align-items: start;
+    }
+
+    /* Shared or local: one choice to a line */
+    .__sharing {
+        display: grid;
+        gap: 0.25rem;
     }
 
     .__only-here {

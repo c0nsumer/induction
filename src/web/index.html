@@ -955,17 +955,13 @@
         const pendingChanges = () =>
             JSON.stringify(pendingLayers()) !== JSON.stringify(savedBase.records);
 
-        // `note` is something to know which isn't a problem
-        function showLayerMessage(text = "", note = false) {
+        function showLayerMessage(text = "") {
             const waiting =
                 unsentLayers && !writeAccess.canWrite && writeAccess.mode === "passphrase"
-                    ? "Unlock to save your changes to saved layers."
+                    ? "Unlock to save your changes to shared layers."
                     : "";
             nodes.layerMessage.textContent = text || waiting;
-            nodes.layerMessage.classList.toggle("--note", note && text !== "");
         }
-        // Where a layer went which wasn't saved for everyone, and couldn't be
-        const saidOnlyHere = (name) => showLayerMessage(`“${name}” is stored in this browser only.`, true);
 
         // Take the saved list as the server has it now: null if it has
         // none. `base` is the list this tab's changes were made to. Those
@@ -1084,7 +1080,7 @@
                     // What was sent is what this tab has changed since
                     notice = takeSavedLayers(stored, version, layers) || notice;
                 }
-                showLayerMessage("Not saved. The saved layers keep changing on the server.");
+                showLayerMessage("Not saved. The shared layers keep changing on the server.");
             } finally {
                 sendingLayers = false;
                 // What was sent was stored as it was changed. What is left
@@ -1385,13 +1381,7 @@
             // not there is a saved one beside it: it isn't there in the
             // next browser, which is worth knowing from the start
             const canUnlock = writeAccess.mode === "passphrase";
-            const ownTitle = `Not shared. Only in this browser.${
-                writeAccess.canWrite
-                    ? " Edit it to save it for everyone."
-                    : canUnlock
-                      ? " Unlock, then edit it, to save it for everyone."
-                      : ""
-            }`;
+            const ownTitle = "Local layer: stored in this browser only";
 
             nodes.layerList.classList.toggle("--single", rows.length < 2);
             nodes.layerList.replaceChildren(
@@ -1433,7 +1423,7 @@
                     const ownTag = span({
                         class: "__tag --icon",
                         role: "img",
-                        "aria-label": "Not shared",
+                        "aria-label": "Local layer",
                         title: ownTitle,
                     });
                     ownTag.innerHTML = PERSON_ICON;
@@ -1501,7 +1491,7 @@
                     const edit = editable
                         ? iconButton("Edit layer", PENCIL_ICON, open)
                         : canUnlock
-                          ? iconButton("A saved layer. Unlock to edit it.", LOCK_ICON, open)
+                          ? iconButton("A shared layer. Unlock to edit it.", LOCK_ICON, open)
                           : span({ class: "__spacer --icon" });
                     if (open) {
                         edit.setAttribute("aria-label", editable ? `Edit ${layer.name}` : `Unlock to edit ${layer.name}`);
@@ -1618,11 +1608,7 @@
                               )
                         : null,
                 onSave: (props, saved) => {
-                    if (draft) {
-                        id = addLayer({ ...draft, ...props }, saved !== false);
-                        if (id && !isSaved(id) && !writeAccess.canWrite) saidOnlyHere(props.name);
-                        return;
-                    }
+                    if (draft) return void (id = addLayer({ ...draft, ...props }, saved !== false));
                     // Gone while the window was open (eg: removed from
                     // the saved layers in another tab): kept, as this
                     // browser's own
@@ -1692,6 +1678,9 @@
         // in that time would open another. A layer for an activity type is
         // added as it is. One with a filter still to be written starts in
         // the window it's written in.
+        // Who can't write can only add a local layer, and is told so before
+        // one is started: on the button, and on the windows it opens
+        const addLayerWords = () => (writeAccess.canWrite ? "Add layer" : "Add local layer");
         let addLayerOpening = false;
         nodes.addLayer.addEventListener("click", async () => {
             if (addLayerOpening) return;
@@ -1702,11 +1691,7 @@
                     // The browser's own window for choosing files
                     onGpx: () => gpxOverlay.browse(),
                     full: ownLayerCount() >= MAX_LAYERS,
-                    where: writeAccess.canWrite
-                        ? "A new heatmap layer is saved on the server, for everyone, unless Save for everyone is unchecked."
-                        : `A new heatmap layer is stored in this browser only.${
-                              writeAccess.mode === "passphrase" ? " Unlock to save it for everyone." : ""
-                          }`,
+                    title: addLayerWords(),
                 });
             } finally {
                 addLayerOpening = false;
@@ -2199,6 +2184,8 @@
             nodes.unlockButton.innerHTML = unlocked ? UNLOCK_ICON : LOCK_ICON;
             nodes.unlockButton.title = words;
             nodes.unlockButton.setAttribute("aria-label", words);
+            nodes.addLayer.textContent = addLayerWords();
+            nodes.addLayer.title = writeAccess.canWrite ? "" : "Stored in this browser only";
             renderLayerList();
             showLayerMessage();
         }

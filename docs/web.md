@@ -45,21 +45,19 @@ API. See [Docker](docker.md) to run the server in a container.
     <br>
     <sub><em>A layer for walks and dog walks, with its own gradient and a filter of two conditions.</em></sub>
   </p>
-- Saved layers: a saved layer is stored in the database, and everyone who opens
-  the page gets it. It starts hidden in a browser which hasn't had it before,
-  other than "All activities". Whether a layer is hidden is each browser's own,
-  and is never saved. A layer marked with one person (an icon) isn't
-  shared: it is stored in that browser. It isn't shown to anyone else, or on your
-  other devices. With write access, new layers are saved, changes to saved
-  layers are saved as they're made, and the Edit layer window has a "Save for
-  everyone" box. Without it, saved layers can be
-  hidden and moved for that browser, but not changed or removed, and new layers
-  aren't shared. The page says so where a layer is made: the Add layer window
-  says where a new layer is stored, the window a layer is edited in has a
-  "Sharing" line ("Stored in this browser only", with a button to unlock if the
-  server has a passphrase), and the panel says where the layer went once it's
-  saved. To share one of those later, unlock, edit it, and check "Save for
-  everyone".
+- Shared and local layers: a shared layer is stored in the database (it's one
+  of the [saved layers](#saved-layers)), and everyone who opens the Web UI gets
+  it. It starts hidden in a browser which hasn't had it before, other than "All
+  activities". Whether a layer is hidden is each browser's own, and is never
+  saved. A local layer, marked with one person (an icon), is stored in that
+  browser. It isn't shown to anyone else, or on your other devices.
+  With write access, the button says "Add layer", and "Sharing" in the window a
+  layer is edited in chooses between "Shared" and "Local". A new layer starts as
+  shared, and changes to shared layers are saved as they're made. To share a
+  local layer, edit it and choose "Shared". Without write access, the button
+  says "Add local layer", and so do the windows it opens: new layers are local,
+  and shared layers can be hidden and moved for that browser, but not changed
+  or removed. If the server has a passphrase, the window has a button to unlock.
 - Unlock: the lock button at the top of the panel, shown if the server has
   a passphrase (see [Write access](#write-access)). It asks for the
   passphrase, which also covers uploads from the page. The page stays unlocked

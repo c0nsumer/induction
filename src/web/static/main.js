@@ -805,7 +805,7 @@ function createFetchModal(sources, onAdded) {
       });
     } catch (_err) {
       // The server carries on with a fetch whoever asked for it is gone
-      say(row, "No answer from the server. A fetch which has started carries on there.", true);
+      say(row, "No answer from the server.", true);
       return true;
     }
     if ([401, 403, 429].includes(res.status)) {
@@ -820,9 +820,7 @@ function createFetchModal(sources, onAdded) {
     if (!Number.isInteger(added)) {
       say(
         row,
-        res.status === 404
-          ? "Not set up on this server."
-          : "The fetch failed. The server's log says why.",
+        res.status === 404 ? "Not set up on this server." : "Failed. See the server's log.",
         true,
       );
       return true;
@@ -833,7 +831,7 @@ function createFetchModal(sources, onAdded) {
     say(
       row,
       failed > 0
-        ? `${got} ${fmt.format(failed)} couldn't be fetched, and will be tried again next time.`
+        ? `${got} ${fmt.format(failed)} failed.`
         : got,
       failed > 0,
     );
@@ -867,7 +865,7 @@ function createFetchModal(sources, onAdded) {
     div({ class: "fetch-services" }, [
       p(
         {},
-        "Asks each service for activities from the last 30 days which aren't here yet. This can take a few minutes, and carries on if this window is closed.",
+        "New activities from the last 30 days. Continues if this window is closed.",
       ),
       div({ class: "__rows", role: "status" }, rows.map((row) => row.node)),
     ]),
@@ -2541,18 +2539,18 @@ function gradientHelpContent() {
 
     <div class="__heading">Gradients as text</div>
     <p>
-      Outside this page, a gradient is written as text: in a tile URL
-      (<code>gradient=</code>) and in the <code>--gradient</code> option of
-      the <code>induction</code> commands. That's either the name of a premade
-      one in lowercase (eg: <code>blue-red</code>, <code>viridis-light</code>),
-      or a list of stops such as <code>1:FF0000;255:FFFFFF</code>: each stop
-      is a count, a colon, and a color, with semicolons between stops. Colors
-      are written as one of <code>RGB</code>, <code>RRGGBB</code>, or
-      <code>RRGGBBAA</code>. When an alpha value isn't given, it's assumed to
-      be fully opaque. This page has no box to type one in: the editor above
-      does the same job, and <b>Copy tile URL</b> (with
-      <b>Editor links</b> turned on in the settings) gives a layer's gradient
-      in this form.
+      Outside the Web UI's layer editor, a gradient is written as text: in a
+      tile URL (<code>gradient=</code>) and in the <code>--gradient</code>
+      option of the <code>induction</code> commands. That's either the name of
+      a premade one in lowercase (eg: <code>blue-red</code>,
+      <code>viridis-light</code>), or a list of stops such as
+      <code>1:FF0000;255:FFFFFF</code>: each stop is a count, a colon, and a
+      color, with semicolons between stops. Colors are written as one of
+      <code>RGB</code>, <code>RRGGBB</code>, or <code>RRGGBBAA</code>. When an
+      alpha value isn't specified it's assumed to be fully opaque. Note that
+      the Web UI has no box to type one in; it's what the editor uses behind
+      the scenes. <b>Copy tile URL</b> (with <b>Editor links</b> turned on in
+      the settings) uses a layer's gradient in this text form.
     </p>
   </div>`;
 }
@@ -2773,7 +2771,7 @@ function uploadHelpContent() {
 
     <p>
       The files are sent to the server and stored in its database, so everyone
-      who opens the page sees them in the heatmap. If the server has a
+      who opens the Web UI sees them in the heatmap. If the server has a
       passphrase, it's asked for first.
     </p>
   </div>`;
@@ -2800,7 +2798,7 @@ function fetchHelpContent() {
     ]),
     p(
       {},
-      "The activities are stored in the server's database, so everyone who opens the page sees them in the heatmap. If the server has a passphrase, it's asked for first. A fetch can take a few minutes. Once it has started it's finished by the server, whether or not this page stays open.",
+      "The activities are stored in the server's database, so everyone who opens the Web UI sees them in the heatmap. If the server has a passphrase, it's asked for first. A fetch can take a few minutes. Once it has started it's finished by the server, whether or not the Web UI stays open.",
     ),
     p({}, [
       "To go further back than 30 days, or to fetch on a schedule, use ",
@@ -2834,7 +2832,7 @@ function editorHelpContent() {
     </p>
 
     <p>
-      iD can load tiles when this page is opened over https or as
+      iD can load tiles when the Web UI is opened over https or as
       <code>http://localhost</code> (or <code>127.0.0.1</code>). Browsers
       usually block an https page like openstreetmap.org from loading tiles
       over plain http from other addresses, and some ask for permission before
@@ -4793,6 +4791,8 @@ function createLayerEditor(
   const state = () => JSON.stringify({ ...draft, filter: canonicalFilter(draft.filter) });
   let original = state();
   const dirty = () => isNew || state() !== original;
+  // Set once the window is made
+  let showTitle = () => {};
 
   const saveButton = button({ type: "button", class: "__button --primary" }, "Save");
   const removeButton = onRemove
@@ -4803,7 +4803,7 @@ function createLayerEditor(
         {
           type: "button",
           class: "__button --aside",
-          title: "Start a new layer from this one's name, gradient, and filter",
+          title: "New layer with this gradient and filter",
         },
         "Duplicate",
       )
@@ -4836,15 +4836,22 @@ function createLayerEditor(
 
   // Kept in the database, or only in this browser
 
-  const savedBox = input({ id: "layer-saved", type: "checkbox" });
-  savedBox.addEventListener("change", () => {
-    draft.saved = savedBox.checked;
-    changed();
-  });
-  // Who can't save is told where the layer is kept, and how that's changed
-  // if a passphrase does it. Unlocked from here, the row becomes the choice.
+  // Shared (kept in the database, for everyone) or local (kept in this
+  // browser). Whoever can write chooses, for a new layer and for one which
+  // is there: that is also how a local layer becomes a shared one.
+  const sharedRadio = input({ id: "layer-shared", type: "radio", name: "layer-sharing" });
+  const localRadio = input({ id: "layer-local", type: "radio", name: "layer-sharing" });
+  for (const radio of [sharedRadio, localRadio]) {
+    radio.addEventListener("change", () => {
+      draft.saved = sharedRadio.checked;
+      changed();
+    });
+  }
+  // Who can't write is told that the layer is a local one, and how that's
+  // changed if a passphrase does it. Unlocked from here, the row becomes
+  // the choice.
   const unlockLink = onUnlock
-    ? span({ class: "small-button", role: "button", tabindex: 0 }, "Unlock to save for everyone")
+    ? span({ class: "small-button", role: "button", tabindex: 0 }, "Unlock to share it")
     : null;
   const unlock = () =>
     onUnlock((saved) => {
@@ -4854,8 +4861,9 @@ function createLayerEditor(
       // Unlocking is no change to the layer
       if (!was) original = state();
       showSaved();
+      showTitle();
       changed();
-      if (saved != null) savedBox.focus();
+      if (saved != null) (saved ? sharedRadio : localRadio).focus();
     });
   unlockLink?.addEventListener("click", unlock);
   unlockLink?.addEventListener("keydown", (ev) => {
@@ -4863,16 +4871,23 @@ function createLayerEditor(
     ev.preventDefault();
     unlock();
   });
-  const savedRow = div({ class: "form-row" });
+  const savedRow = div({ class: "form-row --sharing" });
   const showSaved = () => {
-    savedBox.checked = draft.saved === true;
+    sharedRadio.checked = draft.saved === true;
+    localRadio.checked = draft.saved === false;
     savedRow.hidden = draft.saved == null && !onlyHere;
     if (draft.saved != null) {
       return savedRow.replaceChildren(
-        label({ for: "layer-saved" }, "Sharing"),
-        label({ class: "__check", title: "Save this layer on the server, for everyone who opens the page" }, [
-          savedBox,
-          span({}, "Save for everyone"),
+        span({ class: "__label", id: "layer-sharing-label" }, "Sharing"),
+        div({ class: "__sharing", role: "radiogroup", "aria-labelledby": "layer-sharing-label" }, [
+          label({ class: "__check" }, [
+            sharedRadio,
+            span({}, [createElement.b({}, "Shared"), ": stored on the server, for everyone"]),
+          ]),
+          label({ class: "__check" }, [
+            localRadio,
+            span({}, [createElement.b({}, "Local"), ": stored in this browser only"]),
+          ]),
         ]),
       );
     }
@@ -4883,8 +4898,8 @@ function createLayerEditor(
       span({ class: "__label" }, "Sharing"),
       div({ class: "__only-here", id: "layer-only-here" }, [
         icon,
-        span({}, "Stored in this browser only."),
-        unlockLink ?? span({}, "This server doesn't accept changes from the web."),
+        span({}, [createElement.b({}, "Local"), ": stored in this browser only."]),
+        unlockLink,
       ]),
     );
   };
@@ -5297,8 +5312,14 @@ function createLayerEditor(
 
   if (!fixed) updateCount();
   changed();
+  // A layer which can only be a local one is called that
+  const title = () => {
+    if (fixed) return layer.name;
+    const kind = onlyHere ? "local layer" : "layer";
+    return `${isNew ? "Add" : "Edit"} ${kind}`;
+  };
   const modal = createModal(
-    fixed ? layer.name : isNew ? "Add layer" : "Edit layer",
+    title(),
     body,
     // Remove at the far end, and Duplicate beside it
     [duplicateButton, removeButton].filter(Boolean),
@@ -5306,6 +5327,7 @@ function createLayerEditor(
     // Escape do, as they're asked for.
     { primary: saveButton, closeLabel: "Cancel", keepOnBackdrop: () => dirty() },
   );
+  showTitle = () => (modal.querySelector(".__header").textContent = title());
   modal.addEventListener("close", () => gradientEditor.destroy());
   saveButton.addEventListener("click", () => save());
   // The copy starts from what this window shows, edits and all. This layer
@@ -5353,7 +5375,7 @@ const effortStarters = () => [
 // be empty. `onGpx` is for GPX files to view,
 // which are layers too. With `full`, there are as many heatmap layers as
 // there may be.
-async function createAddLayerModal({ onFilter, onGpx, full = false, where = null }) {
+async function createAddLayerModal({ onFilter, onGpx, full = false, title = "Add layer" }) {
   const { div, button, details, summary } = createElement;
   const fmt = new Intl.NumberFormat();
 
@@ -5475,10 +5497,8 @@ async function createAddLayerModal({ onFilter, onGpx, full = false, where = null
   }
 
   const modal = createModal(
-    "Add layer",
+    title,
     div({ class: "property-table --pick" }, [
-      // Where a new heatmap layer is kept, before one is started
-      where && !full ? div({ class: "__where" }, where) : [],
       div({ class: "__section" }, [
         div({ class: "__header __row" }, "Start from"),
         div({ class: "__body" }, [
@@ -5618,26 +5638,27 @@ function layerHelpContent() {
     </p>
 
     <p>
-      A saved layer is stored in the database, and everyone who opens the page
-      gets it, hidden until they show it (other than <b>All
-      activities</b>). A layer marked with one person ${PERSON_ICON} isn't
-      shared: it's stored in this browser's local storage, and isn't there
-      in another browser or on another computer.
+      A layer is either shared or local. A <b>shared</b> layer is stored in
+      the server's database, and everyone who opens the Web UI gets it,
+      hidden until they show it (other than <b>All activities</b>). A
+      <b>local</b> layer, marked with one person ${PERSON_ICON}, is stored
+      in this browser's local storage, and isn't there in another browser or
+      on another computer.
     </p>
 
     <p>
       ${
         writeAccess.mode === "passphrase"
-          ? "The lock button at the top of the panel asks for the server's passphrase. Once unlocked, layers are saved for everyone, unless the <b>Save for everyone</b> box is unchecked. It stays unlocked until the tab is closed or the lock button is clicked again. While locked, saved layers can be hidden and moved for this browser, and new layers are stored in local storage: the window a layer is edited in says so, and has a button to unlock. To save one of those for everyone later, unlock, edit it, and check <b>Save for everyone</b>."
+          ? "The lock button at the top of the panel asks for the server's passphrase, and stays unlocked until the tab is closed or the lock button is clicked again. While locked, the button says <b>Add local layer</b>: new layers are local, and shared layers can be hidden and moved for this browser but not changed. Once unlocked, it says <b>Add layer</b>, and <b>Sharing</b> in the window a layer is edited in chooses between <b>Shared</b> and <b>Local</b>. To share a local layer, unlock, edit it, and choose <b>Shared</b>."
           : writeAccess.mode === "open"
-            ? "New layers are saved for everyone. Uncheck the <b>Save for everyone</b> box to store one in local storage instead. Changes are saved wherever the layer is."
-            : "This server doesn't accept changes from the web, so saved layers can be hidden and moved for this browser, but not changed or removed, and new layers are stored in local storage, which the window a layer is edited in says."
+            ? "<b>Sharing</b>, in the window a layer is edited in, chooses between <b>Shared</b> and <b>Local</b>. A new layer starts as shared. To share a local layer, edit it and choose <b>Shared</b>."
+            : "This server doesn't accept changes from the Web UI, so the button says <b>Add local layer</b>: new layers are local, and shared layers can be hidden and moved for this browser, but not changed or removed."
       }
     </p>
 
     <p>
       Whether a layer is hidden is stored in each browser's local storage. So
-      is layer order once a browser has the layers; reordering saved layers
+      is layer order once a browser has the layers; reordering shared layers
       with write access saves the default order for new visitors.
     </p>
 
@@ -5659,7 +5680,7 @@ function layerHelpContent() {
     </p>
 
     <p>
-      <b>Starting view</b>, in the settings, chooses whether the page
+      <b>Starting view</b>, in the settings, chooses whether the Web UI
       opens where the map was left or on all of the activities.
     </p>
 
