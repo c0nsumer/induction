@@ -109,7 +109,7 @@ Induction is a fork of [hotpot](https://github.com/erik/hotpot) 0.5.2, which was
 ## AI disclosure
 
 AI assistance was used for development, testing, code auditing, and
-documentation review.
+documentation review. Documentation in [docs/](docs) has been auto-generated, but most in-app user-facing documentation and this README have been manually reviewed with the goal of maintaining a human-written tone in my (Steve's) voice for places where it's most important.
 
 ## License
 
