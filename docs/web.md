@@ -10,7 +10,11 @@ API. See [Docker](docker.md) to run the server in a container.
 
 `induction serve` shows the heatmap over a basemap at `http://localhost:8080`.
 
-![The web UI with a light basemap](images/light-theme.jpg)
+<p align="center">
+  <img src="images/light-theme.jpg" alt="The web UI with a light basemap">
+  <br>
+  <sub><em>All activities over the Light basemap, at Stony Creek Metropark.</em></sub>
+</p>
 
 - Layers: several heatmaps at once, each with its own filter and gradient.
   "All activities" is always in the list. "Add layer" starts one from an empty
@@ -21,7 +25,11 @@ API. See [Docker](docker.md) to run the server in a container.
   move it, or use the up and down arrow keys on the handle. Click a layer's
   name, color bar, or eye icon to hide or show it.
 
-  <img src="images/add-layer.png" alt="The Add layer window, with premade filters by activity type" width="500">
+  <p align="center">
+    <img src="images/add-layer.png" alt="The Add layer window, with premade filters by activity type" width="500">
+    <br>
+    <sub><em>Add layer, with the premade filters for activity types open.</em></sub>
+  </p>
 - Edit layer: the pencil button on a layer opens a window with its name,
   gradient, and filter. The filter can be typed, or built from rows of property,
   comparison, and value, with a unit for distances, elevations, speeds, and
@@ -32,7 +40,11 @@ API. See [Docker](docker.md) to run the server in a container.
   Cancel leaves the layer as it was. "Remove layer" is in this window too, and
   asks before it removes anything.
 
-  <img src="images/edit-layer.png" alt="The Edit layer window: a name, a gradient, and a filter built from two conditions" width="500">
+  <p align="center">
+    <img src="images/edit-layer.png" alt="The Edit layer window: a name, a gradient, and a filter built from two conditions" width="560">
+    <br>
+    <sub><em>A layer for walks and dog walks, with its own gradient and a filter of two conditions.</em></sub>
+  </p>
 - Saved layers: a saved layer is stored in the database, and everyone who opens
   the page gets it. It starts hidden in a browser which hasn't had it before,
   other than "All activities". Whether a layer is hidden is each browser's own,
@@ -74,7 +86,9 @@ API. See [Docker](docker.md) to run the server in a container.
   heatmap layers that are shown, for the same dates, without the basemap or
   GPX files. Its longer side is 2000 pixels.
 
-  <img src="images/export-image-bar.png" alt="The bar shown while picking the area to export" width="546">
+  <p align="center">
+    <img src="images/export-image-bar.png" alt="The bar shown while picking the area to export" width="480">
+  </p>
 - View GPX files: pick "GPX file..." under "Add layer" to draw the tracks,
   routes, and waypoints of `.gpx` or `.gpx.gz` files. This is for viewing only:
   the files are read in the browser, and aren't uploaded or stored. Each file is
@@ -122,7 +136,9 @@ takes effect as it's made:
 - Editor links: On or Off (On gives each layer a button for using it in the
   JOSM or iD OpenStreetMap editors, or for copying its tile URL).
 
-<img src="images/settings.png" alt="The Settings window" width="413">
+<p align="center">
+  <img src="images/settings.png" alt="The Settings window" width="416">
+</p>
 
 With Editor links on, the other program gets the layer's filter and gradient,
 and the view's dates. JOSM has to be running on the same computer with remote
@@ -171,7 +187,11 @@ The first four can also be turned on with variables. See
 With `--inspect`, a click on the map lists the activities at that point, and
 draws them over the heatmap:
 
-<img src="images/inspect.png" alt="A list of the activities at a clicked point, with their tracks drawn over the heatmap" width="449">
+<p align="center">
+  <img src="images/inspect.png" alt="A list of the activities at a clicked point, with their tracks drawn over the heatmap" width="286">
+  <br>
+  <sub><em>The activities through one point on the Shelden Trails, with their tracks drawn in blue.</em></sub>
+</p>
 
 Uploads, fetches, and saving layers need write access. See
 [Write access](#write-access).

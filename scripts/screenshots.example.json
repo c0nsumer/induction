@@ -1,0 +1,87 @@
+{
+  "db": "screenshots.sqlite3",
+  "binary": "target/release/induction",
+  "out": "docs/images",
+  "layers": [
+    {
+      "id": "l1",
+      "name": "Road bike",
+      "filter": "gear = \"Road bike\"",
+      "color": null,
+      "gradient": "1:c8401f;8:ff7a50;40:ffd0bf",
+      "shown": true
+    },
+    {
+      "id": "l2",
+      "name": "Mountain bike",
+      "filter": "gear = \"Mountain bike\"",
+      "color": null,
+      "gradient": "1:1f9e6e;8:5fe0a8;40:c8ffe6",
+      "shown": true
+    },
+    {
+      "id": "all",
+      "name": "All activities",
+      "filter": null,
+      "color": null,
+      "gradient": null,
+      "shown": true
+    }
+  ],
+  "hero": {
+    "place": "14/45.0000/-90.0000",
+    "shown": [
+      "l1",
+      "l2"
+    ]
+  },
+  "light": {
+    "place": "12.5/45.0000/-90.0000",
+    "shown": [
+      "all"
+    ]
+  },
+  "editLayer": {
+    "layer": "foot",
+    "shown": [
+      "foot"
+    ],
+    "layers": [
+      {
+        "id": "foot",
+        "name": "On foot",
+        "filter": "activity_type = walking || activity_type = hiking",
+        "color": null,
+        "gradient": "1:5560f0;10:e8556d",
+        "shown": true
+      },
+      {
+        "id": "all",
+        "name": "All activities",
+        "filter": null,
+        "color": null,
+        "gradient": null,
+        "shown": true
+      }
+    ]
+  },
+  "inspect": {
+    "place": "16.5/45.0000/-90.0000",
+    "shown": [
+      "all"
+    ]
+  },
+  "viewer": {
+    "bounds": "-90.05,44.97,-89.95,45.03",
+    "place": "13.5/45.0000/-90.0000",
+    "name": "Example trails",
+    "description": "Every ride there",
+    "attribution": "Tracks by you"
+  },
+  "mask": {
+    "place": "14.5/45.0000/-90.0000",
+    "shown": [
+      "all"
+    ]
+  }
+}

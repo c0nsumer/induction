@@ -65,7 +65,11 @@ For full details about the CLI, run `induction --help`.
 the heatmap on a map. Nothing but a web server for static files is needed to
 look at it, so a heatmap can be shared by copying one directory.
 
-![An exported heatmap in the viewer page, with its menu of basemaps open](images/viewer.jpg)
+<p align="center">
+  <img src="images/viewer.jpg" alt="An exported heatmap in the viewer page, with its menu of basemaps open">
+  <br>
+  <sub><em>An exported heatmap of the Shelden Trails in the viewer page, with the basemap menu open.</em></sub>
+</p>
 
 ```bash
 mkdir heatmap
@@ -339,7 +343,11 @@ A circle gives its center away. Tracks stop at its edge, and the round gap
 they leave points at the middle. If the middle is the place to hide, use
 `--generated` instead.
 
-![A heatmap with a generated mask: tracks stop at the edge of an irregular gap](images/mask.jpg)
+<p align="center">
+  <img src="images/mask.jpg" alt="A heatmap with a generated mask: tracks stop at the edge of an irregular gap">
+  <br>
+  <sub><em>A generated mask in Rochester, Michigan. Tracks stop at its edge.</em></sub>
+</p>
 
 A polygon is an outline of 3 to 256 points, as `latitude,longitude` pairs in
 order around it. The last point joins the first. It can also come from a
