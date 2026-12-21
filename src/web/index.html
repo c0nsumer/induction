@@ -1827,10 +1827,9 @@
         }
 
         // openstreetmap.org is an https page, so a browser only lets it load
-        // tiles from https or from this computer.
-        const idCanLoadTiles =
-            window.location.protocol === "https:" ||
-            ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+        // tiles from https or from this computer. That is what the browser
+        // calls a secure context, so it's asked.
+        const idCanLoadTiles = window.isSecureContext;
 
         // The address which opens iD here, with a layer as its background.
         // iD writes the tile URL into each changeset.
@@ -1863,7 +1862,7 @@
                 idHref: () => idLink(current() ?? layer),
                 idWarning: idCanLoadTiles
                     ? null
-                    : "iD may not be able to load tiles from this address. See Help.",
+                    : "iD can only load tiles over https or from localhost.",
             });
             refocusLayer(modal, `use-${id}`);
         }

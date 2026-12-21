@@ -2832,7 +2832,7 @@ function editorHelpContent() {
     </p>
 
     <p>
-      iD can load tiles when the Web UI is opened over https or as
+      <b>Open in iD</b> works when the Web UI is opened over https or as
       <code>http://localhost</code> (or <code>127.0.0.1</code>). Browsers
       block an https page like openstreetmap.org from loading tiles over
       plain http from other addresses, so the button is off there. Some
@@ -5566,8 +5566,8 @@ async function createAddLayerModal({ onFilter, onGpx, full = false, title = "Add
 //   tileUrl    the layer's tile URL, to show and copy
 //   josm()     sends the layer to JOSM. A promise of null, or of what went wrong.
 //   idHref()   the address which opens iD with the layer, as it is just now
-//   idWarning  something to say about opening iD (eg: that it may not be
-//              able to load the tiles), or null. It's shown from the start.
+//   idWarning  why iD can't be opened from here (it couldn't load the
+//              tiles), or null. With it, the button is off and says why.
 function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
   const { div, p, a, button, code } = createElement;
 
@@ -5601,10 +5601,16 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
     problem ? say(problem) : flash(josmButton, "Sent!");
   });
 
-  // A link, so it can also be opened in a tab of the user's choosing
-  const idLink = a({ class: "__action", target: "_blank", rel: "noopener", href: idHref() }, "Open in iD");
-  for (const type of ["pointerdown", "focus", "click"]) {
-    idLink.addEventListener(type, () => (idLink.href = idHref()));
+  // A link, so it can also be opened in a tab of the user's choosing.
+  // Where iD couldn't load the tiles, it's a button which does nothing.
+  const idLink = idWarning
+    ? button({ type: "button", class: "__action", "aria-disabled": "true" }, "Open in iD")
+    : a({ class: "__action", target: "_blank", rel: "noopener", href: idHref() }, "Open in iD");
+  if (!idWarning) {
+    for (const type of ["pointerdown", "focus", "click"]) {
+      idLink.addEventListener(type, () => (idLink.href = idHref()));
+    }
+    idLink.addEventListener("click", () => say(null));
   }
 
   const copyButton = button({ type: "button", class: "__action" }, "Copy tile URL");
@@ -5635,8 +5641,8 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
         idLink,
         p(
           {},
-          // What may keep it from working is said before it's tried
-          `Opens iD on openstreetmap.org at this view, with this layer as the background.${idWarning ? ` ${idWarning}` : ""}`,
+          idWarning ??
+            "Opens iD on openstreetmap.org at this view, with this layer as the background.",
         ),
       ]),
       div({ class: "__item" }, [

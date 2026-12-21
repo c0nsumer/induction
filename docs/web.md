@@ -148,7 +148,26 @@ and the view's dates. JOSM has to be running on the same computer with remote
 control enabled. iD records the tile URL in each changeset, which is public.
 That URL holds this server's address, and the layer's filter and dates. Because
 `openstreetmap.org` is HTTPS, browsers only let iD load tiles when Induction is
-served over HTTPS or on `localhost` (`127.0.0.1` / `[::1]`).
+served over HTTPS or on `localhost` (`127.0.0.1` / `[::1]`). At any other
+address "Open in iD" is turned off.
+
+If Induction runs on another computer (eg: a NAS) over plain HTTP, there are
+three ways around that:
+
+- Use JOSM. It isn't a web page, so it loads tiles from any address.
+- Open the Web UI through an SSH tunnel, so that its address is `localhost`:
+
+  ```bash
+  ssh -L 8080:127.0.0.1:8080 user@server
+  ```
+
+  Then open `http://localhost:8080`. To the browser this is another site, so
+  the view, local layers, and settings stored for the server's own address
+  aren't there.
+- Put HTTPS in front of Induction: a reverse proxy with a certificate that
+  browsers trust. The Web UI builds tile URLs from the address it was opened
+  at, so nothing in Induction needs to be set. The tile URL which iD records in
+  public changesets then holds that HTTPS name.
 
 The view (map position, layers, dates, and basemap) is stored in the browser's
 local storage, and comes back when the page is opened again. So are the
