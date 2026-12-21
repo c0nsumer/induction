@@ -311,7 +311,7 @@
         // The view as it was left in this browser. Every part of it is
         // checked here, or by `normalizeLayers` for the layers.
         const stored = loadStoredView();
-        // Changes to saved layers which the server hasn't taken yet (eg:
+        // Changes to shared layers which the server hasn't taken yet (eg:
         // the passphrase stopped working halfway). They are this
         // browser's until they're sent.
         let unsentLayers = stored?.unsent === true;
@@ -508,7 +508,7 @@
         // the answer left them (eg: hide, then show) is still a change.
         let leftServerKey = false;
         const layersKey = () => JSON.stringify([options.layers, options.saved]);
-        // Marks changes to saved layers which this tab has still to send
+        // Marks changes to shared layers which this tab has still to send
         const unsentToken = stored?.unsent === true ? (stored.unsentBy ?? null) : newLayerId();
 
         function currentPosition() {
@@ -533,7 +533,7 @@
                 layers,
                 saved,
                 savedVersion: savedBase.version ?? null,
-                // Changes to saved layers which the server hasn't taken,
+                // Changes to shared layers which the server hasn't taken,
                 // and the list they were made to
                 unsent: unsentLayers,
                 unsentBy: unsentLayers ? (unsentToken ?? undefined) : undefined,
@@ -579,7 +579,7 @@
             viewDidChange();
         });
 
-        // The server's saved layers changed, and nothing was changed here.
+        // The server's shared layers changed, and nothing was changed here.
         // That is put into the view as it is stored now, which another tab
         // may have stored since this one opened: its order, what it shows
         // and hides, its dates, its basemap, and its place all stay.
@@ -606,7 +606,7 @@
             if (JSON.stringify(next) !== JSON.stringify(kept)) storeView(next);
         }
         window.addEventListener("pagehide", () => {
-            // A change to the saved layers which was waiting to be sent
+            // A change to the shared layers which was waiting to be sent
             if (unsentLayers) sendLayers();
             storeViewNow();
         });
@@ -931,7 +931,7 @@
         const ownLayerCount = () =>
             options.layers.filter((layer) => layer.id !== ALL_LAYER_ID).length;
 
-        // Saved layers are kept in the database, for every browser. One
+        // Shared layers are kept in the database, for every browser. One
         // which isn't saved is this browser's alone. Whoever can write
         // changes the saved ones; anyone else can show, hide, and reorder
         // them for themselves, and nothing more.
@@ -950,14 +950,14 @@
         // The saved list this tab's changes are made to: the one the
         // server last gave or took, and the version it counted it as.
         // What this tab has changed is the difference between that list
-        // and its own saved layers (see `mergeSavedLayers`), so a save
+        // and its own shared layers (see `mergeSavedLayers`), so a save
         // from another tab is neither undone nor lost. Until the server
         // answers, the list is what this browser had the last time, and
         // the version (undefined if it was never heard) may be an old one.
         const savedBase = {
             records: checkSavedLayers(unsentLayers ? stored?.savedBase : savedRecords(), presets),
             version: Number.isSafeInteger(stored?.savedVersion) ? stored.savedVersion : undefined,
-            // A saved layer was moved here, and that hasn't been sent
+            // A shared layer was moved here, and that hasn't been sent
             reordered: unsentLayers && stored?.reordered === true,
         };
         // The saved list as it would be sent now
@@ -987,7 +987,7 @@
                 JSON.stringify(base);
             savedBase.none = server === null;
             if (server === null) {
-                // The server has no saved layers at all (eg: a new
+                // The server has no shared layers at all (eg: a new
                 // database). What was saved is kept here, as this
                 // browser's own, and nothing of it is sent back. The
                 // gradient of the layer of every activity was the old
@@ -1042,7 +1042,7 @@
             return notice;
         }
 
-        // Send this tab's changes to the saved layers. One request at a
+        // Send this tab's changes to the shared layers. One request at a
         // time: a change made meanwhile goes in the next.
         let sendingLayers = false;
         async function sendLayers() {
@@ -1135,7 +1135,7 @@
         }
 
         // A new layer goes on top, in a gradient which stands apart from
-        // the ones in use. Whoever can write gets a saved layer, unless
+        // the ones in use. Whoever can write gets a shared layer, unless
         // `saved` says otherwise.
         const unusedColor = () =>
             pickPreset(presetList, basemapTheme(options.$basemap) ?? "dark", options.$layers.map((layer) => layer.stops));
@@ -1232,7 +1232,7 @@
             nodes.layerStatus.textContent = `${rows[from].name} moved to ${target + 1} of ${keys.length}`;
         }
 
-                // Ask the server for the saved layers, and bring the list in line.
+                // Ask the server for the shared layers, and bring the list in line.
         // Changes made here which it hasn't taken are kept, and sent if
         // this page may write.
         let fetchingLayers = false;
@@ -1483,7 +1483,7 @@
                     }
 
                     const editable = canEdit(layer.id);
-                    // A saved layer is opened by whoever can write. If a
+                    // A shared layer is opened by whoever can write. If a
                     // passphrase is what that takes, it's asked for first.
                     const open = editable
                         ? () => openLayerEditor(layer.id)
@@ -1621,7 +1621,7 @@
                 onSave: (props, saved) => {
                     if (draft) return void (id = addLayer({ ...draft, ...props }, saved !== false));
                     // Gone while the window was open (eg: removed from
-                    // the saved layers in another tab): kept, as this
+                    // the shared layers in another tab): kept, as this
                     // browser's own
                     if (!options.layers.some((other) => other.id === id)) {
                         id = addLayer({ ...layer, ...props }, false);

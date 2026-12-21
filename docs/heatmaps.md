@@ -45,7 +45,7 @@ induction export heatmap.pmtiles \
     --filter 'activity_type = cycling' \
     --gradient orange
 
-# Or a layer saved in the web page: its filter and its color
+# Or a layer shared in the web page: its filter and its color
 induction layers list
 induction export rides.pmtiles --layer <ID>
 ```

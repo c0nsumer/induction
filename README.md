@@ -81,7 +81,7 @@ refuses to open `induction`, clear the mark with
   static viewer, gradients, the filter language, and masking places.
 - [Activity types](docs/activity-types.md): which names are stored as one type.
 - [Web server](docs/web.md): the map page, tile URLs for other programs, write
-  access and the passphrase, and the saved layers API.
+  access and the passphrase, and the shared layers API.
 - [Docker](docs/docker.md): running the published image
   (`stevevigneau/induction`), or building it.
 - [Manual](docs/manual.md): every command and option, environment variables,

@@ -3,7 +3,7 @@
 > This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
 
 `induction serve` starts the web server. This covers the map page, the tile
-URLs for other programs, who may write through the web, and the saved layers
+URLs for other programs, who may write through the web, and the shared layers
 API. See [Docker](docker.md) to run the server in a container.
 
 ## Web UI
@@ -45,8 +45,8 @@ API. See [Docker](docker.md) to run the server in a container.
     <br>
     <sub><em>A layer for walks and dog walks, with its own gradient and a filter of two conditions.</em></sub>
   </p>
-- Shared and local layers: a shared layer is stored in the database (it's one
-  of the [saved layers](#saved-layers)), and everyone who opens the Web UI gets
+- Shared and local layers: a shared layer is stored in the database (see
+  [Shared layers](#shared-layers)), and everyone who opens the Web UI gets
   it. It starts hidden in a browser which hasn't had it before, other than "All
   activities". Whether a layer is hidden is each browser's own, and is never
   saved. A local layer, marked with one person (an icon), is stored in that
@@ -156,18 +156,18 @@ settings and the saved basemaps. The page address doesn't change as the map
 moves. If two tabs are open, the view that changed last is
 the one that's stored.
 
-If two tabs or two browsers change the saved layers at once, both changes are
+If two tabs or two browsers change the shared layers at once, both changes are
 kept: each sends only what it changed, on top of what the server has by then. A
 layer removed in one isn't put back by the other. If it was being edited there,
-it stays in that browser, and isn't shared. If the server has no saved layers at
+it stays in that browser, and isn't shared. If the server has no shared layers at
 all (eg: a new database), the ones a browser had stay stored there, not shared,
 and All activities goes back to its default gradient.
 
-The view also holds which layers are saved ones, whether each is hidden, and
-the order of the list once a browser has the layers (reordering saved layers
+The view also holds which layers are shared ones, whether each is hidden, and
+the order of the list once a browser has the layers (reordering shared layers
 with write access saves the default order for new visitors). A browser asks for
-the saved layers when the page opens and when you return to its tab. The page
-ignores `shown` in the saved records, and always sends it as `true` for
+the shared layers when the page opens and when you return to its tab. The page
+ignores `shown` in the shared records, and always sends it as `true` for
 "All activities" and `false` for the rest. The
 passphrase is stored in the tab's session storage, and nowhere else.
 
@@ -344,15 +344,15 @@ computer. If the proxy then doesn't pass on the browser's `Host` (nginx doesn't
 by default), anyone who can reach the proxy can write, with a program such as
 `curl`.
 
-## Saved layers
+## Shared layers
 
-The web page stores layers which aren't shared in the browser. Saved layers are
+The web page stores local layers in the browser. Shared layers are
 the same records, stored in the database and shown to every visitor. Reading
 them is never gated, and saving them needs write access.
 
 - `GET /api/layers`: `{"layers": [...], "version": 3}`. The layers are in list
   order (the first is drawn on top). They are `null` if no layers were ever
-  saved.
+  shared.
 - `PUT /api/layers`: replaces the whole list with the one in the body, which
   has the same form. It answers with the list as it was stored, and its new
   version.
@@ -397,7 +397,7 @@ and the answer is `400 Bad Request` with a message that names the layer (or
 `413 Payload Too Large`, if the body is too long). The body is checked before
 the version, so a body with a mistake in it is a `400`, never a `409`.
 
-The saved layers can also be listed and changed from the command line, with
+The shared layers can also be listed and changed from the command line, with
 `induction layers` (see the [manual](manual.md#induction-layers)). Each change
 counts as a save, so a running server sees it at once, and an open page merges
 it at its next save:

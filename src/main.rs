@@ -64,7 +64,7 @@ enum Commands {
     /// Add or remove areas to hide from rendered heatmaps.
     Mask(MaskCmdArgs),
 
-    /// List and change the layers saved for the web page.
+    /// List and change the shared layers of the web page.
     ///
     /// These are the layers which `induction serve` shows to every visitor,
     /// as the page's layer list saves them. A running server sees a change
@@ -271,7 +271,7 @@ struct TileCmdArgs {
     #[arg(short, long, verbatim_doc_comment)]
     filter: Option<PropertyFilter>,
 
-    /// Draw one of the saved layers, by its id (`induction layers list`
+    /// Draw one of the shared layers, by its id (`induction layers list`
     /// shows them): its filter and its color.
     ///
     /// --gradient still picks another color. --before and --after narrow it
@@ -337,7 +337,7 @@ struct RenderCmdArgs {
     #[arg(short = 'f', long = "filter", verbatim_doc_comment)]
     filter: Option<PropertyFilter>,
 
-    /// Draw one of the saved layers, by its id (`induction layers list`
+    /// Draw one of the shared layers, by its id (`induction layers list`
     /// shows them): its filter and its color.
     ///
     /// --gradient still picks another color. --before and --after narrow it
@@ -404,7 +404,7 @@ struct ExportCmdArgs {
     #[arg(short = 'f', long = "filter", verbatim_doc_comment)]
     filter: Option<PropertyFilter>,
 
-    /// Export one of the saved layers, by its id (`induction layers list`
+    /// Export one of the shared layers, by its id (`induction layers list`
     /// shows them): its filter and its color, with its name as the default
     /// `--name`.
     ///
@@ -551,7 +551,7 @@ struct Drawn {
     name: Option<String>,
 }
 
-/// Looks up `--layer` among the saved layers. `--gradient` wins over the
+/// Looks up `--layer` among the shared layers. `--gradient` wins over the
 /// layer's color. clap has already refused `--layer` with `--filter`.
 fn drawn(
     db: &Database,
@@ -583,7 +583,7 @@ fn drawn(
     };
     let Some(layer) = layer else {
         anyhow::bail!(
-            "--layer: no saved layer has the id '{id}'. `induction layers list` shows them"
+            "--layer: no shared layer has the id '{id}'. `induction layers list` shows them"
         );
     };
 
@@ -802,7 +802,7 @@ struct LayersCmdArgs {
 
 #[derive(Subcommand)]
 enum LayersAction {
-    /// List the saved layers, top first. This is what `layers` alone does.
+    /// List the shared layers, top first. This is what `layers` alone does.
     List {
         /// Print the list as JSON, in the form `GET /api/layers` answers
         /// with and `layers import` reads.
@@ -810,9 +810,9 @@ enum LayersAction {
         json: bool,
     },
 
-    /// Add a saved layer.
+    /// Add a shared layer.
     ///
-    /// A new layer goes on top, as on the web page. If no layers were saved
+    /// A new layer goes on top, as on the web page. If no layers were shared
     /// before, the list starts with "All activities" below it, as the
     /// page's first save does.
     Add {
@@ -838,7 +838,7 @@ enum LayersAction {
         position: usize,
     },
 
-    /// Change a saved layer. Only what's given changes.
+    /// Change a shared layer. Only what's given changes.
     Set {
         /// The id of the layer, as `layers list` shows it.
         id: String,
@@ -859,7 +859,7 @@ enum LayersAction {
         look: LayerLookArgs,
     },
 
-    /// Move a saved layer to another place in the list.
+    /// Move a shared layer to another place in the list.
     Move {
         /// The id of the layer.
         id: String,
@@ -868,13 +868,13 @@ enum LayersAction {
         position: usize,
     },
 
-    /// Remove a saved layer. "All activities" (`all`) can't be removed.
+    /// Remove a shared layer. "All activities" (`all`) can't be removed.
     Remove {
         /// The id of the layer.
         id: String,
     },
 
-    /// Replace every saved layer with the list in a JSON file.
+    /// Replace every shared layer with the list in a JSON file.
     ///
     /// The file is in the form `layers list --json` prints. Its `version`
     /// is ignored. The list is checked as `PUT /api/layers` checks it, and
@@ -1752,7 +1752,7 @@ fn command_layers(global: GlobalOpts, args: LayersCmdArgs) -> Result<()> {
 fn print_layers(saved: &induction::layers::Saved) {
     let Some(layers) = &saved.layers else {
         println!(
-            "No layers have been saved. The web page shows only \"All activities\" until one is."
+            "No layers have been shared. The web page shows only \"All activities\" until one is."
         );
         return;
     };
@@ -1784,7 +1784,7 @@ fn print_layers(saved: &induction::layers::Saved) {
         }
     }
 
-    println!("Saved layers, top first (version {}):", saved.version);
+    println!("Shared layers, top first (version {}):", saved.version);
     for row in std::iter::once(&header).chain(&rows) {
         let line: Vec<String> = row
             .iter()

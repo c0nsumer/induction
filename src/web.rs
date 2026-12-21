@@ -1359,12 +1359,12 @@ async fn get_server(State(AppState { db, .. }): State<AppState>) -> Response {
     .await
 }
 
-/// `GET /api/layers`: the saved layers, never gated.
+/// `GET /api/layers`: the shared layers, never gated.
 async fn get_layers(State(AppState { db, .. }): State<AppState>) -> Response {
     blocking_response(move || match layers::load(&db) {
         Ok(saved) => layers_response(StatusCode::OK, saved),
         Err(err) => {
-            tracing::error!("failed to read the saved layers: {:?}", err);
+            tracing::error!("failed to read the shared layers: {:?}", err);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     })
@@ -1390,7 +1390,7 @@ fn layers_response(status: StatusCode, saved: layers::Saved) -> Response {
 /// fit in a few KiB.
 const MAX_LAYERS_BODY: usize = 16 * 1024;
 
-/// `PUT /api/layers`: replace the saved layers. Needs write access.
+/// `PUT /api/layers`: replace the shared layers. Needs write access.
 ///
 /// The order: write access, then the body's size, then everything in the
 /// body (a 400), and only then the version (a 409). A 400 depends on the

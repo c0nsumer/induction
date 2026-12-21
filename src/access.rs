@@ -164,7 +164,7 @@ impl WriteAccess {
     pub fn describe(&self) -> String {
         match self {
             WriteAccess::Passphrase(passphrase) => format!(
-                "write access: passphrase, {}. Uploads, fetches, and saved layers need \
+                "write access: passphrase, {}. Uploads, fetches, and shared layers need \
                  {PASSPHRASE_VARIABLE}",
                 if passphrase.chosen {
                     "chosen with --write-access"
@@ -178,16 +178,16 @@ impl WriteAccess {
             ),
             WriteAccess::Off => format!(
                 "write access: off, as {PASSPHRASE_VARIABLE} is not set and the server listens \
-                 on more than a loopback address. Uploads, fetches, and saved layers are \
+                 on more than a loopback address. Uploads, fetches, and shared layers are \
                  refused until it's set"
             ),
             WriteAccess::OpenChosen => "write access: open, chosen with --write-access. \
-                 Uploads, fetches, and saved layers need no passphrase, from any address. \
+                 Uploads, fetches, and shared layers need no passphrase, from any address. \
                  Only use this behind something which controls who gets in, such as a proxy \
                  with its own login"
                 .to_owned(),
             WriteAccess::OffChosen => "write access: off, chosen with --write-access. \
-                 Uploads, fetches, and saved layers are refused"
+                 Uploads, fetches, and shared layers are refused"
                 .to_owned(),
         }
     }

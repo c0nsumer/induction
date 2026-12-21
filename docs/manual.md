@@ -176,7 +176,7 @@ Renders one XYZ tile, given as `z/x/y`, to a PNG.
   two, and no more than the stored tile extent, 2048 by default).
 - `-o`, `--output <FILE>`: default `tile.png`.
 - `-a`, `--after`, `-b`, `--before`, `-f`, `--filter`: as for `activities`.
-- `-l`, `--layer <ID>`: draw a saved layer, as for `export`.
+- `-l`, `--layer <ID>`: draw a shared layer, as for `export`.
 - `-g`, `--gradient <GRADIENT>`: see [Gradients](#gradients).
 
 ## induction render
@@ -191,7 +191,7 @@ Renders any region to a PNG.
   of the bounds.
 - `-o`, `--output <FILE>`: default `induction.png`.
 - `-a`, `--after`, `-b`, `--before`, `-f`, `--filter`: as for `activities`.
-- `-l`, `--layer <ID>`: draw a saved layer, as for `export`.
+- `-l`, `--layer <ID>`: draw a shared layer, as for `export`.
 - `-g`, `--gradient <GRADIENT>`: see [Gradients](#gradients).
 
 ## induction export
@@ -208,7 +208,7 @@ which can be hosted anywhere without a tile server. See
   everything.
 - `-s`, `--tile-size <PIXELS>`: 256, 512, or 1024. Default `512`.
 - `-a`, `--after`, `-b`, `--before`, `-f`, `--filter`: as for `activities`.
-- `-l`, `--layer <ID>`: export a saved layer, by the id `induction layers list`
+- `-l`, `--layer <ID>`: export a shared layer, by the id `induction layers list`
   shows. Its filter and color are used, and its name is the default `--name`.
   It can't be given with `--filter`. `--after` and `--before` narrow it, and
   `--gradient` picks another color.
@@ -271,8 +271,8 @@ which cross, has no area, or spans more than 180 degrees of longitude.
 
 `induction layers [COMMAND]`
 
-Lists and changes the layers saved for the web page, which every visitor sees.
-See [Saved layers](web.md#saved-layers). The database must exist. Every change
+Lists and changes the shared layers, which everyone who opens the web page
+gets. See [Shared layers](web.md#shared-layers). The database must exist. Every change
 is checked as `PUT /api/layers` checks a list, and if anything is wrong,
 nothing is saved. A running server sees a change at once, with no restart. A
 page which is open merges it the next time it saves.
@@ -282,7 +282,7 @@ page which is open merges it the next time it saves.
 - `layers add <NAME> [-f|--filter <FILTER>] [-c|--color <PRESET> |
   -g|--gradient <GRADIENT>] [--id <ID>] [--position <N>]`: adds a layer. It
   goes on top (position 0) unless `--position` says otherwise. Without `--id`,
-  an id is made up as the page makes them. If no layers were saved before, the
+  an id is made up as the page makes them. If no layers were shared before, the
   list starts with "All activities" below the new one, as the page's first
   save does. Without `--color` or `--gradient`, the page draws it in its
   theme's default color.
@@ -292,7 +292,7 @@ page which is open merges it the next time it saves.
   around.
 - `layers move <ID> <POSITION>`: 0 is the top.
 - `layers remove <ID>`: `all` ("All activities") can't be removed.
-- `layers import <FILE>`: replaces every saved layer with the list in `FILE`
+- `layers import <FILE>`: replaces every shared layer with the list in `FILE`
   (`-` for standard input), in the form `layers list --json` prints. Its
   `version` is ignored.
 

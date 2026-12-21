@@ -656,7 +656,7 @@ function readSavedLayers(answer) {
   return { layers, version: Number.isSafeInteger(answer.version) ? answer.version : null };
 }
 
-// Replace the saved layers. `version` is the one this list was made from:
+// Replace the shared layers. `version` is the one this list was made from:
 // the server stores nothing if it has saved another since. Gives
 // `{ layers, version }` as the server stored them, `{ conflict }` with
 // what the server has instead, or `{ problem, status }`.
@@ -3425,7 +3425,7 @@ const layerRecord = ({ id, name, filter, color, gradient, shown }) => ({
   shown,
 });
 
-// The saved layers out of what the server gave, each checked as anything
+// The shared layers out of what the server gave, each checked as anything
 // else handed in is. Whether a layer is shown is never the server's to
 // say, so it's the same in every record: the layer of every activity is,
 // and the rest aren't.
@@ -3443,14 +3443,14 @@ function checkSavedLayers(server, presets) {
   return records;
 }
 
-// Two tabs, or two browsers, may change the saved layers at once. Each
+// Two tabs, or two browsers, may change the shared layers at once. Each
 // works out what it changed since the list it started from, and makes
 // those changes again to the list the server has now.
 //
 //   base       the saved list this tab's changes were made to
-//   local      the saved layers as this tab has them now, in its order
+//   local      the shared layers as this tab has them now, in its order
 //   server     the saved list the server has now
-//   reordered  whether this tab moved a saved layer
+//   reordered  whether this tab moved a shared layer
 //
 // All three are checked records (see `checkSavedLayers`). Gives:
 //
@@ -3489,7 +3489,7 @@ function mergeSavedLayers(base, local, server, reordered) {
     .filter((own) => !theirs.has(own.id) && was.has(own.id) && edited(own, was.get(own.id)))
     .map((own) => own.id);
 
-  // New here: above the next of this tab's saved layers which is in the list
+  // New here: above the next of this tab's shared layers which is in the list
   for (let i = local.length - 1; i >= 0; i--) {
     const own = local[i];
     if (theirs.has(own.id) || was.has(own.id)) continue;
@@ -3515,15 +3515,15 @@ function mergeSavedLayers(base, local, server, reordered) {
 // Bring this browser's layers in line with the ones saved in the database.
 //
 //   local       this browser's list, top first
-//   localSaved  the ids of the ones which were saved layers when last heard
+//   localSaved  the ids of the ones which were shared layers when last heard
 //   server      the saved list as the server gives it, or null if nothing
 //               was ever saved. It is checked like anything else handed in.
 //
-// A saved layer is as the server has it, but for whether it's shown, which
-// is this browser's own choice and never the server's: a saved layer which
+// A shared layer is as the server has it, but for whether it's shown, which
+// is this browser's own choice and never the server's: a shared layer which
 // is new here starts hidden, other than the layer of every activity. The
-// order is this browser's too. A saved layer the server no longer has is dropped, and one
-// which is new here goes in where the server has it, by the saved layers
+// order is this browser's too. A shared layer the server no longer has is dropped, and one
+// which is new here goes in where the server has it, by the shared layers
 // around it. Layers which were never saved are kept as they are.
 //
 // Gives `{ layers, saved }`: the new list, and the ids which are saved.
@@ -3539,7 +3539,7 @@ function reconcileLayers(local, localSaved, server, presets) {
     else if (!was.has(layer.id) || layer.id === ALL_LAYER_ID) layers.push(layer);
   }
 
-  // New here: before the next saved layer below it which this list has
+  // New here: before the next shared layer below it which this list has
   const have = new Set(layers.map((layer) => layer.id));
   records.forEach((record, i) => {
     if (have.has(record.id)) return;

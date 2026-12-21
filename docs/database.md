@@ -3,7 +3,7 @@
 > This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
 
 Induction keeps everything in one SQLite file: the activities, their
-pre-clipped tile data, the configuration, and the saved layers. The default is
+pre-clipped tile data, the configuration, and the shared layers. The default is
 `./induction.sqlite3`, and `--db` points at another.
 
 This describes schema version 1. It's defined in `src/db.rs`.
@@ -24,7 +24,7 @@ Copy the file itself only when nothing has it open. A copy made during a write
 can be damaged.
 
 It's fine to read the database with `sqlite3` or another program while
-Induction runs. To change the settings or the saved layers, use
+Induction runs. To change the settings or the shared layers, use
 `induction config` and `induction layers`: they check what they write. Writing
 to the file by hand is possible too, but nothing checks what you write. If the server
 can't read a mask or setting, its requests fail until it's put right.
@@ -267,8 +267,8 @@ CREATE TABLE import_files (
 
 ## saved_layers and saved_layers_version
 
-The web page's layers, as saved for every visitor. See
-[Saved layers](web.md#saved-layers).
+The web page's shared layers, which every visitor gets. See
+[Shared layers](web.md#shared-layers).
 
 ```sql
 CREATE TABLE saved_layers (
@@ -288,7 +288,7 @@ CREATE TABLE saved_layers_version (
 ```
 
 The layer at position 0 is drawn on top. `saved_layers` is empty if no layers
-were ever saved. `saved_layers_version` holds one row once they have been: a
+were ever shared. `saved_layers_version` holds one row once they have been: a
 count which goes up by one with each save. The server refuses a save made
 against an older count. `induction layers` changes the list and adds one to
 the count. If you edit `saved_layers` by hand, add one to `version` too.

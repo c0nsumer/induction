@@ -1235,7 +1235,7 @@ fn test_export_layer_and_basemap() {
         ("dark".to_owned(), "All activities".to_owned())
     );
     let err = stderr(export("x.pmtiles", &["--layer", "rides"]).failure());
-    assert!(err.contains("no saved layer has the id 'rides'"), "{err}");
+    assert!(err.contains("no shared layer has the id 'rides'"), "{err}");
 
     build_subcommand(
         &db,
@@ -2145,7 +2145,7 @@ fn test_layers_commands() {
 
     build_subcommand(&db, "import", &[TEST_DATA_DIR]).success();
     let out = stdout(build_subcommand(&db, "layers", &[]).success());
-    assert!(out.contains("No layers have been saved"), "{out}");
+    assert!(out.contains("No layers have been shared"), "{out}");
     assert_eq!(
         saved_layers(&db),
         serde_json::json!({"layers": null, "version": 0})
@@ -2253,13 +2253,13 @@ fn test_layers_commands() {
         (&["add", " "], "a name is"),
         (
             &["set", "nope", "--name", "x"],
-            "no saved layer with the id \"nope\"",
+            "no shared layer with the id \"nope\"",
         ),
         (&["set", "all", "--filter", "a = 1"], "can't have a filter"),
         (&["set", "all", "--name", "Everything"], "keeps its name"),
         (&["move", "hikes", "3"], "past the end"),
         (&["remove", "all"], "can't be removed"),
-        (&["remove", "nope"], "no saved layer"),
+        (&["remove", "nope"], "no shared layer"),
     ] {
         let err = stderr(build_subcommand(&db, "layers", args).failure());
         assert!(err.contains(expected), "{args:?}: {err}");

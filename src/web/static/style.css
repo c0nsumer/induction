@@ -686,7 +686,7 @@ body {
             grid-column: 1 / -1;
         }
 
-        /* What became of a change to the saved layers */
+        /* What became of a change to the shared layers */
         > .layer-message {
             font-size: var(--text-xs);
             color: var(--error-text);

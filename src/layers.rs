@@ -1,4 +1,4 @@
-//! Saved layers: the web page's list of heatmap layers, stored in the
+//! Shared layers: the web page's list of heatmap layers, stored in the
 //! database so that every visitor sees them. The page keeps its own list in
 //! the browser. These are the same records.
 //!
@@ -107,7 +107,7 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
 fn check_count(count: usize) -> Result<(), String> {
     if count > MAX_LAYERS {
         return Err(format!(
-            "{count} layers, and at most {MAX_LAYERS} can be saved"
+            "{count} layers, and at most {MAX_LAYERS} can be shared"
         ));
     }
     Ok(())
@@ -305,7 +305,7 @@ fn write_in(tx: &rusqlite::Connection, layers: &[Layer], version: i64) -> Result
     }
     let next = version
         .checked_add(1)
-        .ok_or_else(|| anyhow::anyhow!("the saved layers' version can't go higher"))?;
+        .ok_or_else(|| anyhow::anyhow!("the shared layers' version can't go higher"))?;
     tx.execute(
         "INSERT OR REPLACE INTO saved_layers_version (id, version) VALUES (1, ?)",
         [next],
@@ -400,7 +400,7 @@ fn position_of(layers: &[Layer], id: &str) -> Result<usize, String> {
     layers
         .iter()
         .position(|layer| layer.id == id)
-        .ok_or_else(|| format!("there is no saved layer with the id {id:?}"))
+        .ok_or_else(|| format!("there is no shared layer with the id {id:?}"))
 }
 
 /// Check that `position` is a place in a list which is `len` long.
@@ -716,7 +716,7 @@ mod tests {
         assert!(
             move_to(saved.clone(), "nope", 0)
                 .unwrap_err()
-                .contains("no saved layer")
+                .contains("no shared layer")
         );
 
         assert_eq!(ids(&remove(saved.clone(), "a").unwrap()), ["all", "b"]);
