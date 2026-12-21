@@ -2,7 +2,7 @@
 
 > This documentation is AI-generated. Claude, an AI tool from Anthropic, wrote it during Induction's development, directed by the project's author.
 
-This is the reference for the `induction` command, as of Induction 1.2.0.
+This is the reference for the `induction` command, as of Induction 1.3.0.
 `induction help` and `induction <command> --help` print the same from the
 program itself, and are always current. `induction <command> -h` prints a
 summary of a command's options, and `induction` on its own prints the summary
