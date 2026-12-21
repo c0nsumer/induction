@@ -264,10 +264,12 @@ fn load_activity_geojson(
     zoom: u8,
     activity_ids: &[i64],
 ) -> Result<Vec<Feature>> {
-    // Low zooms are too coarse for route data, higher zoom levels are too
-    // detailed.
+    // Low zooms are too coarse for route data. Past zoom 14 the heatmap is
+    // drawn from the level above it (16, as the levels are by default), so
+    // the tracks come from there too: taken from 14 they'd be visibly
+    // coarser than the lines they lie on. That's ~2.5 times the points.
     const MIN_ZOOM: u8 = 10;
-    const MAX_ZOOM: u8 = 14;
+    const MAX_ZOOM: u8 = 16;
 
     let tile_zoom = config
         .source_level(zoom.clamp(MIN_ZOOM, MAX_ZOOM))
