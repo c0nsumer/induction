@@ -1286,8 +1286,8 @@ body {
                 max-height: max(50vh, calc(100dvh - 11rem));
             }
 
-            /* Narrower than this, the footer's buttons take two rows */
-            @media (max-width: 22rem) {
+            /* Narrower than this, the footer's four buttons take two rows */
+            @media (max-width: 27rem) {
                 &:has(.layer-editor) {
                     max-height: max(50vh, calc(100dvh - 14rem));
                 }
