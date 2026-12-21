@@ -17,7 +17,7 @@ use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use rust_embed::Embed;
 use serde::{Deserialize, Deserializer};
-use time::Date;
+use time::OffsetDateTime;
 use tokio::runtime::Runtime;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::{DefaultOnFailure, TraceLayer};
@@ -596,16 +596,16 @@ async fn static_file(uri: Uri) -> impl IntoResponse {
 #[derive(Debug, Deserialize)]
 struct FilterParams {
     #[serde(default, with = "crate::date::parse")]
-    before: Option<Date>,
+    before: Option<OffsetDateTime>,
     #[serde(default, with = "crate::date::parse")]
-    after: Option<Date>,
+    after: Option<OffsetDateTime>,
     #[serde(default)]
     filter: Option<PropertyFilter>,
 }
 
 impl From<FilterParams> for ActivityFilter {
     fn from(params: FilterParams) -> Self {
-        ActivityFilter::new(params.before, params.after, params.filter)
+        ActivityFilter::between(params.before, params.after, params.filter)
     }
 }
 
@@ -758,19 +758,28 @@ async fn get_activity_count(
     .await
 }
 
-/// The first and last dates that have activities, as the JSON the web UI
-/// limits its date inputs with: `{"first": "2019-04-01", "last": "2024-11-25"}`,
-/// or `null` when there are no dated activities (or the lookup fails, which
-/// only means the inputs go without limits).
+/// When the first and the last activity started, as the JSON the web UI
+/// limits its date inputs with:
+/// `{"first": "2019-04-01T14:03:11Z", "last": "2024-11-25T21:40:02Z"}`, or
+/// `null` when there are no dated activities (or the lookup fails, which only
+/// means the inputs go without limits). They are times, not dates, as which
+/// days they are depends on where the browser is.
 fn activity_dates_json(db: &Database, kept: &KeptAnswers) -> Arc<str> {
     kept.dates
         .get(db, || {
             let Some((first, last)) = db.activity_date_range()? else {
                 return Ok(serde_json::Value::Null.to_string());
             };
+            // Whole seconds, in UTC
+            let rfc3339 = |time: OffsetDateTime| {
+                time.to_offset(time::UtcOffset::UTC)
+                    .replace_nanosecond(0)?
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .map_err(anyhow::Error::from)
+            };
             Ok(serde_json::json!({
-                "first": first.format(crate::date::YYYY_MM_DD)?,
-                "last": last.format(crate::date::YYYY_MM_DD)?,
+                "first": rfc3339(first)?,
+                "last": rfc3339(last)?,
             })
             .to_string())
         })
@@ -3457,7 +3466,7 @@ mod tests {
         let (_, body) = get_json(&router, "/api/activity-dates").await;
         assert_eq!(
             body,
-            serde_json::json!({ "first": "2021-06-01", "last": "2021-06-01" })
+            serde_json::json!({ "first": "2021-06-01T23:59:59Z", "last": "2021-06-01T23:59:59Z" })
         );
 
         insert(
@@ -3471,7 +3480,7 @@ mod tests {
         let (_, body) = get_json(&router, "/api/activity-dates").await;
         assert_eq!(
             body,
-            serde_json::json!({ "first": "2019-01-02", "last": "2024-12-31" })
+            serde_json::json!({ "first": "2019-01-02T00:00:00Z", "last": "2024-12-31T12:00:00Z" })
         );
 
         // The range is what the date filters can select: `after` the first
@@ -3492,6 +3501,16 @@ mod tests {
         };
         assert_eq!(count("after=2019-01-02&before=2025-01-01").await, "3");
         assert_eq!(count("before=2024-12-31").await, "2");
+
+        // A time with an offset, as the page sends for a day where it is
+        assert_eq!(count("before=2024-12-31T07:00:00-05:00").await, "2");
+        assert_eq!(count("before=2024-12-31T07:00:01-05:00").await, "3");
+        assert_eq!(count("after=2021-06-01T23:59:59Z").await, "2");
+        assert_eq!(count("after=2021-06-02T00:00:00%2B00:00").await, "1");
+        assert_eq!(
+            count("after=2021-06-02T01:00:00%2B01:00&before=2025-01-01").await,
+            "1"
+        );
     }
 
     #[tokio::test]
@@ -3522,7 +3541,7 @@ mod tests {
             let (_, body) = get_json(&router, "/api/property-summary").await;
             assert_eq!(body["activity_type"]["distinct"], 1);
             let (_, body) = get_json(&router, "/api/activity-dates").await;
-            assert_eq!(body["last"], "2021-06-01");
+            assert_eq!(body["last"], "2021-06-01T12:00:00Z");
         }
 
         // What's kept is dropped at the first change, whoever makes it.
@@ -3530,7 +3549,7 @@ mod tests {
         let (_, body) = get_json(&router, "/api/property-summary").await;
         assert_eq!(body["activity_type"]["distinct"], 2);
         let (_, body) = get_json(&router, "/api/activity-dates").await;
-        assert_eq!(body["last"], "2021-06-02");
+        assert_eq!(body["last"], "2021-06-02T12:00:00Z");
 
         // The page is given the same answers.
         let page = |router: Router| async move {
@@ -3547,11 +3566,11 @@ mod tests {
         assert!(
             page(router.clone())
                 .await
-                .contains("\"last\":\"2021-06-02\"")
+                .contains("\"last\":\"2021-06-02T12:00:00Z\"")
         );
         insert("third", 3);
         let html = page(router.clone()).await;
-        assert!(html.contains("\"last\":\"2021-06-03\""));
+        assert!(html.contains("\"last\":\"2021-06-03T12:00:00Z\""));
         assert!(html.contains("\"activity_type\":{\"count\":3"), "{html}");
     }
 

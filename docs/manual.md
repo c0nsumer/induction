@@ -123,6 +123,9 @@ Prints the stored activities, one JSON object per line.
   (`YYYY-MM-DD`, UTC).
 - `-b`, `--before <DATE>`: only activities which started before this date (the
   date itself is left out).
+- A date is the start of that day in UTC. For days somewhere else, `--after`
+  and `--before` also take a time with an offset (eg:
+  `2026-12-20T00:00:00-05:00`).
 - `-f`, `--filter <FILTER>`: only activities whose properties match. See
   [Filters](#filters).
 - `-c`, `--count`: print the count of matching activities instead (also works

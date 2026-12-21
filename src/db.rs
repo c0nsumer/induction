@@ -979,11 +979,26 @@ pub struct ActivityFilter {
 }
 
 impl ActivityFilter {
+    /// Activities which started before one date and on or after another,
+    /// each the start of its day in UTC.
     pub fn new(before: Option<Date>, after: Option<Date>, props: Option<PropertyFilter>) -> Self {
+        let midnight = |date: Date| date.midnight().assume_utc();
+        Self::between(before.map(midnight), after.map(midnight), props)
+    }
+
+    /// As [`ActivityFilter::new`], between two times. They must be in UTC,
+    /// as `date::try_parse_time` gives them: start times are stored in UTC
+    /// and compared as text.
+    pub fn between(
+        before: Option<OffsetDateTime>,
+        after: Option<OffsetDateTime>,
+        props: Option<PropertyFilter>,
+    ) -> Self {
+        debug_assert!(before.iter().chain(&after).all(|t| t.offset().is_utc()));
         Self {
             props,
-            before: before.map(|date| date.midnight().assume_utc()),
-            after: after.map(|date| date.midnight().assume_utc()),
+            before,
+            after,
         }
     }
 
@@ -1283,12 +1298,12 @@ impl Database {
         Ok(properties)
     }
 
-    /// The UTC dates of the earliest and latest activity start times, or
-    /// `None` if no activity has a start time.
+    /// The earliest and latest activity start times, or `None` if no
+    /// activity has a start time.
     ///
     /// The comparison is the one the `before` and `after` filters make, so
-    /// the range is the range of dates those filters can tell apart.
-    pub fn activity_date_range(&self) -> Result<Option<(Date, Date)>> {
+    /// the range is the range of times those filters can tell apart.
+    pub fn activity_date_range(&self) -> Result<Option<(OffsetDateTime, OffsetDateTime)>> {
         let range: (Option<OffsetDateTime>, Option<OffsetDateTime>) =
             self.connection()?.query_row(
                 "SELECT MIN(start_time), MAX(start_time) FROM activities \
@@ -1297,9 +1312,8 @@ impl Database {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
 
-        let utc_date = |time: OffsetDateTime| time.to_offset(time::UtcOffset::UTC).date();
         Ok(match range {
-            (Some(first), Some(last)) => Some((utc_date(first), utc_date(last))),
+            (Some(first), Some(last)) => Some((first, last)),
             _ => None,
         })
     }

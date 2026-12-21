@@ -2834,9 +2834,14 @@ function editorHelpContent() {
     <p>
       iD can load tiles when the Web UI is opened over https or as
       <code>http://localhost</code> (or <code>127.0.0.1</code>). Browsers
-      usually block an https page like openstreetmap.org from loading tiles
-      over plain http from other addresses, and some ask for permission before
-      loading them from this computer.
+      block an https page like openstreetmap.org from loading tiles over
+      plain http from other addresses, so the button is off there. Some
+      browsers ask for permission before loading them from this computer.
+    </p>
+
+    <p>
+      Elsewhere: use JOSM, open the Web UI through an SSH tunnel as
+      <code>http://localhost</code>, or put https in front of the server.
     </p>
   </div>`;
 }
@@ -4034,12 +4039,48 @@ function formatIsoDate(date) {
 
 const isIsoDate = (text) => parseIsoDate(text) != null;
 
+// The day `days` after an ISO date (before it, if negative), or null if
+// either isn't a date which can be written with a four digit year.
+function shiftIsoDate(text, days) {
+  const date = parseIsoDate(text);
+  if (!date) return null;
+  date.setUTCDate(date.getUTCDate() + days);
+  const shifted = formatIsoDate(date);
+  return isIsoDate(shifted) ? shifted : null;
+}
+
+// When a day starts where the browser is, as the server takes it
+// ("2026-12-20T05:00:00Z"), or null without a date. The server's own days
+// are UTC, so it's asked for times.
+function localDayStart(text) {
+  const date = parseIsoDate(text);
+  if (!date) return null;
+  // Where a clock change skips midnight, this is the first moment of the day
+  const start = new Date(2000, date.getUTCMonth(), date.getUTCDate());
+  start.setFullYear(date.getUTCFullYear());
+  // One a time zone puts outside the years the server takes
+  const year = start.getUTCFullYear();
+  if (!(year >= 0 && year <= 9999)) return null;
+  return start.toISOString().replace(/\.\d+Z$/, "Z");
+}
+
+// The day a time is on where the browser is, as an ISO date, or null if it
+// isn't a time.
+function localDayOf(time) {
+  const at = new Date(time);
+  if (typeof time !== "string" || Number.isNaN(at.getTime())) return null;
+  const day = new Date(Date.UTC(2000, at.getMonth(), at.getDate()));
+  day.setUTCFullYear(at.getFullYear());
+  const iso = formatIsoDate(day);
+  return isIsoDate(iso) ? iso : null;
+}
+
 // The dates of one of the ranges in the list of them, as `{ after, before }`:
 // the first day, and the day after the last one. Either is null where the
 // range has no end. Returns null for "custom", whose dates are picked. Days
-// are in UTC, as they are on the server, and "Last 7 days" counts today.
+// are the browser's, and "Last 7 days" counts today.
 function datesOfRange(range, now = new Date()) {
-  const [year, month, day] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+  const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
   const on = (...date) => formatIsoDate(new Date(Date.UTC(...date)));
   const days = { "7-days": 7, "30-days": 30, "90-days": 90 }[range];
   if (days) return { after: on(year, month, day - days + 1), before: null };
@@ -5565,7 +5606,6 @@ function createUseLayerModal(name, { tileUrl, josm, idHref, idWarning }) {
   for (const type of ["pointerdown", "focus", "click"]) {
     idLink.addEventListener(type, () => (idLink.href = idHref()));
   }
-  idLink.addEventListener("click", () => say(null));
 
   const copyButton = button({ type: "button", class: "__action" }, "Copy tile URL");
   copyButton.addEventListener("click", async () => {

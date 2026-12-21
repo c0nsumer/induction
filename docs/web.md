@@ -67,12 +67,12 @@ API. See [Docker](docker.md) to run the server in a container.
 - Dates: which days to show activities from, in every layer. Pick a range from
   the list (eg: "Last 30 days", "This year"), or "All dates". A range such as
   "Last 30 days" moves along with the days, and is still the last 30 when the
-  page is opened again. Days are in UTC, so an evening activity can count as the
-  next day's.
+  page is opened again. Days are your browser's, in its time zone. An activity
+  done somewhere else is counted on the day it was where the browser is.
 - Custom range: "Custom range..." in the list of dates shows a start date and an
-  end date. They offer the days from the first activity to the last. The end
-  date is exclusive, so the last day on offer is the day after the last
-  activity. On a computer, a date is typed as `YYYY-MM-DD` or picked from a
+  end date. They offer the days from the first activity to the last. Both
+  dates are inclusive: the range takes in the whole of its start day and the
+  whole of its end day. On a computer, a date is typed as `YYYY-MM-DD` or picked from a
   calendar which dims the days outside that range. A phone or tablet uses its own
   date picker.
 - Basemap: the built-in basemaps, and your own. "Add a raster basemap..." in

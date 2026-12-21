@@ -25,7 +25,7 @@
       // globalThis.RENDER_ENABLED = {};
       // globalThis.INSPECT_ENABLED = {};
       // globalThis.ACTIVITY_PROPERTIES = {};
-      // globalThis.ACTIVITY_DATES = { first: "2019-04-01", last: "2024-11-25" };
+      // globalThis.ACTIVITY_DATES = { first: "2019-04-01T14:03:11Z", last: "2024-11-25T21:40:02Z" };
       // globalThis.GRADIENT_PRESETS = [];
       // globalThis.MAX_ZOOM = 16;
       // $INJECT$
@@ -85,7 +85,7 @@
                             <div class="form-row">
                                 <label for="dates-select">Dates</label>
                                 <select id="dates-select"
-                                    title="Show activities from these days (UTC), in every layer">
+                                    title="Show activities from these days, in every layer">
                                     <option value="all">All dates</option>
                                     <option value="7-days">Last 7 days</option>
                                     <option value="30-days">Last 30 days</option>
@@ -107,7 +107,7 @@
                                 <div class="form-row">
                                     <label for="before">End date</label>
                                     <input type="date" name="before" id="before" max="9999-12-31"
-                                        title="Show activities from before this day, in every layer" />
+                                        title="Show activities up to and including this day, in every layer" />
                                 </div>
                             </div>
 
@@ -283,9 +283,17 @@
         const themeColor = (basemap) =>
             themeDefaults[basemapTheme(basemap) ?? "dark"].color;
 
+        // `after` and `before` are days where the browser is. The server is
+        // asked for the times those days start.
+        const dateTimes = ({ after, before }) => ({
+            after: localDayStart(after),
+            before: localDayStart(before),
+        });
+
         // What a layer draws: its record, with the theme's gradient filled
         // in for a layer that has none of its own, and the view's dates
-        function resolveLayer(layer, { basemap, after, before }) {
+        function resolveLayer(layer, { basemap, ...dates }) {
+            const { after, before } = dateTimes(dates);
             const { filter, gradient } = layer;
             const color = layer.color ?? (gradient ? null : themeColor(basemap));
             const queryString = encodeQueryString({ before, after, filter, color, gradient });
@@ -770,7 +778,7 @@
         // nothing, and is left out.
         let countRequest = 0;
         async function updateActivityCount() {
-            const { after, before } = options;
+            const { after, before } = dateTimes(options);
             const request = ++countRequest;
             const shown = options.layers.filter(
                 (l) => l.shown !== false && !(l.filter && filterProblems.get(l.filter) === true),
@@ -833,14 +841,23 @@
 
         // The dates are the view's: every layer is drawn within them. A
         // date box holding text which isn't a date yet changes nothing.
-        for (const key of ["after", "before"]) {
+        // The end date box holds the last day shown, and `before` is the
+        // day after it, which is what the server is asked for.
+        const dateBoxes = {
+            after: { shown: (date) => date ?? "", picked: (text) => text || null },
+            before: {
+                shown: (date) => (date && shiftIsoDate(date, -1)) ?? "",
+                picked: (text) => (text ? shiftIsoDate(text, 1) : null),
+            },
+        };
+        for (const [key, { shown, picked }] of Object.entries(dateBoxes)) {
             const el = nodes[key];
-            el.value = options[key] ?? "";
+            el.value = shown(options[key]);
             el.addEventListener("input", () => {
                 const text = el.value;
                 if (text !== "" && !isIsoDate(text)) return;
                 options.dates = "custom";
-                options[key] = text || null;
+                options[key] = picked(text);
             });
         }
 
@@ -850,8 +867,8 @@
             nodes.datesSelect.value = options.dates;
             nodes.customDates.hidden = options.dates !== "custom";
             if (options.dates === "custom") return;
-            for (const key of ["after", "before"]) {
-                nodes[key].value = options[key] ?? "";
+            for (const [key, { shown }] of Object.entries(dateBoxes)) {
+                nodes[key].value = shown(options[key]);
                 nodes[key].removeAttribute("aria-invalid");
             }
         }
@@ -877,24 +894,18 @@
         });
 
         // The date pickers offer the days that have activities. `dates` is
-        // the first and last of those days, or null when there are none.
-        // The start date takes in the whole of its day and the end date
-        // stops short of its day, so the end date which takes in the last
-        // activity is the day after it. A date from outside the range is
-        // left as it is: it selects the same activities as the nearest date
-        // in the range would.
+        // when the first and the last of them started, or null when there
+        // are none. Both dates take in the whole of their day. A date from outside the
+        // range is left as it is: it selects the same activities as the
+        // nearest date in the range would.
         function updateDateLimits(dates) {
             const day = /^\d{4}-\d{2}-\d{2}$/;
-            const nextDay = (date) => {
-                const next = new Date(`${date}T00:00:00Z`);
-                next.setUTCDate(next.getUTCDate() + 1);
-                return next.toJSON()?.slice(0, 10) ?? "";
-            };
+            const [first, last] = [localDayOf(dates?.first), localDayOf(dates?.last)];
 
             const limits = { after: {}, before: {} };
-            if (day.test(dates?.first) && day.test(dates?.last) && dates.first <= dates.last) {
-                limits.after = { min: dates.first, max: dates.last };
-                limits.before = { min: nextDay(dates.first), max: nextDay(dates.last) };
+            if (first && last && first <= last) {
+                limits.after = { min: first, max: last };
+                limits.before = { min: first, max: last };
             }
             for (const [key, { min, max }] of Object.entries(limits)) {
                 const el = nodes[key];
@@ -1563,7 +1574,7 @@
 
         // The draft filter of a layer being edited, within the view's dates
         const checkFilter = (filter) => {
-            const { after, before } = options;
+            const { after, before } = dateTimes(options);
             return fetchActivityCount(encodeQueryString({ before, after, filter }));
         };
 

@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Args, Parser, Subcommand};
-use time::Date;
+use time::OffsetDateTime;
 
 use induction::activity::{ImportOptions, PropertySource};
 
@@ -94,14 +94,15 @@ enum Commands {
 #[derive(Args)]
 struct ActivitiesCmdArgs {
     /// Select activities which started before this date (YYYY-MM-DD, UTC).
-    /// The date itself is left out.
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    before: Option<Date>,
+    /// The date itself is left out. A time with an offset is taken as well
+    /// (2026-12-20T00:00:00-05:00), for days somewhere other than UTC.
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    before: Option<OffsetDateTime>,
 
     /// Select activities which started on or after this date (YYYY-MM-DD,
-    /// UTC).
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    after: Option<Date>,
+    /// UTC), or this time (2026-12-20T00:00:00-05:00).
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    after: Option<OffsetDateTime>,
 
     /// Filter activities by arbitrary metadata properties.
     ///
@@ -251,14 +252,15 @@ struct TileCmdArgs {
     zxy: Tile,
 
     /// Select activities which started before this date (YYYY-MM-DD, UTC).
-    /// The date itself is left out.
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    before: Option<Date>,
+    /// The date itself is left out. A time with an offset is taken as well
+    /// (2026-12-20T00:00:00-05:00), for days somewhere other than UTC.
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    before: Option<OffsetDateTime>,
 
     /// Select activities which started on or after this date (YYYY-MM-DD,
-    /// UTC).
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    after: Option<Date>,
+    /// UTC), or this time (2026-12-20T00:00:00-05:00).
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    after: Option<OffsetDateTime>,
 
     /// Filter activities by arbitrary metadata properties.
     ///
@@ -316,14 +318,15 @@ struct RenderCmdArgs {
     height: Option<u32>,
 
     /// Select activities which started before this date (YYYY-MM-DD, UTC).
-    /// The date itself is left out.
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    before: Option<Date>,
+    /// The date itself is left out. A time with an offset is taken as well
+    /// (2026-12-20T00:00:00-05:00), for days somewhere other than UTC.
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    before: Option<OffsetDateTime>,
 
     /// Select activities which started on or after this date (YYYY-MM-DD,
-    /// UTC).
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    after: Option<Date>,
+    /// UTC), or this time (2026-12-20T00:00:00-05:00).
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    after: Option<OffsetDateTime>,
 
     /// Filter activities by arbitrary metadata properties.
     ///
@@ -382,14 +385,15 @@ struct ExportCmdArgs {
     tile_size: u32,
 
     /// Select activities which started before this date (YYYY-MM-DD, UTC).
-    /// The date itself is left out.
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    before: Option<Date>,
+    /// The date itself is left out. A time with an offset is taken as well
+    /// (2026-12-20T00:00:00-05:00), for days somewhere other than UTC.
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    before: Option<OffsetDateTime>,
 
     /// Select activities which started on or after this date (YYYY-MM-DD,
-    /// UTC).
-    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse)]
-    after: Option<Date>,
+    /// UTC), or this time (2026-12-20T00:00:00-05:00).
+    #[arg(short, long, value_name = "DATE", value_parser = date::try_parse_time)]
+    after: Option<OffsetDateTime>,
 
     /// Filter activities by arbitrary metadata properties.
     ///
@@ -1192,7 +1196,7 @@ fn command_activity_info(global: GlobalOpts, args: ActivitiesCmdArgs) -> Result<
         return Ok(());
     }
 
-    let filter = ActivityFilter::new(before, after, filter);
+    let filter = ActivityFilter::between(before, after, filter);
 
     if print_count {
         let num_activities = db.activity_count(&filter)?;
@@ -1315,7 +1319,7 @@ fn command_render_tile(global: GlobalOpts, args: TileCmdArgs) -> Result<()> {
         anyhow::bail!("no source level for tile: {zxy:?}");
     }
 
-    let filter = ActivityFilter::new(before, after, filter);
+    let filter = ActivityFilter::between(before, after, filter);
     let gradient = gradient.map_or_else(|| ORANGE.gradient.clone(), |picked| picked.gradient);
     let png = match raster::rasterize_tile(zxy, width, &filter, &db, &config)? {
         Some(raster) => raster.encode_png(&gradient),
@@ -1344,7 +1348,7 @@ fn command_render_view(global: GlobalOpts, args: RenderCmdArgs) -> Result<()> {
     let Drawn {
         filter, gradient, ..
     } = drawn(&db, layer, filter, gradient)?;
-    let filter = ActivityFilter::new(before, after, filter);
+    let filter = ActivityFilter::between(before, after, filter);
     let gradient = gradient.map_or_else(|| ORANGE.gradient.clone(), |picked| picked.gradient);
     let mut file = BufWriter::new(
         File::create(&output).map_err(|err| anyhow!("can't write {}: {err}", output.display()))?,
@@ -1394,7 +1398,7 @@ fn command_export(global: GlobalOpts, args: ExportCmdArgs) -> Result<()> {
         gradient,
         name: layer_name,
     } = drawn(&db, layer, filter, gradient)?;
-    let filter = ActivityFilter::new(before, after, filter);
+    let filter = ActivityFilter::between(before, after, filter);
     // The basemap is the one the colors suit, and with no colors given they
     // are the ones the web page starts with on that basemap.
     let basemap = basemap.unwrap_or(match gradient.as_ref().and_then(|picked| picked.theme) {
